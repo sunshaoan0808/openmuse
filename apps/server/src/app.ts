@@ -61,6 +61,7 @@ import { friendlyToolError, recordActivity } from "./live-activity.ts";
 import { backgroundFailure } from "./log.ts";
 import { markdownToHtml, wrapHtmlDocument } from "./markdown-html.ts";
 import { publishRoutes } from "./publish.ts";
+import { rateLimit } from "./rate-limit.ts";
 import { SearchService } from "./search.ts";
 import {
   conversationRecordId,
@@ -135,6 +136,8 @@ export async function createApp(
       onError: (c) => c.json({ error: "请求过大；PDF 需在 10 MB 以内" }, 413),
     }),
   );
+  // 限流在最前：先挡掉超频请求，再进访问日志（否则被 429 的请求也会刷日志）。
+  app.use("/api/*", rateLimit(Boolean(config.trustProxy)));
   // 访问日志：手机报"连不上/超时"时，唯一能判断"请求到底有没有到达服务端"的依据。
   // 只记方法、路径（去掉 query 里的敏感值）、状态码与耗时；不记请求体、不记鉴权头。
   app.use("*", async (c, next) => {
