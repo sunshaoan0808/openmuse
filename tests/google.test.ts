@@ -983,3 +983,69 @@ test("attached MIME trees are not fetched while loading the parent message", asy
     assert.equal(reads.length, 3);
   }
 });
+
+test("mail decodes folded adjacent encoded words without inserting header whitespace", async () => {
+  const encodedWord = (value: string) => `=?UTF-8?B?${Buffer.from(value).toString("base64")}?=`;
+  for (const separator of [" ", "\t", "\r\n ", "\r\n\t", " \r\n \t"]) {
+    const client = clientWith(() =>
+      json({
+        id: "thread1",
+        messages: [
+          {
+            id: "msg1",
+            threadId: "thread1",
+            payload: {
+              headers: [
+                {
+                  name: "Subject",
+                  value: `${encodedWord("Visit résumé")}${separator}${encodedWord(" details")}`,
+                },
+                {
+                  name: "From",
+                  value: `${encodedWord("Community")}${separator}${encodedWord(" Museum")} <museum@example.com>`,
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    const [mail] = await client.getThread("thread1");
+    assert.equal(mail.subject, "Visit résumé details", JSON.stringify(separator));
+    assert.equal(mail.sender, "Community Museum", JSON.stringify(separator));
+    assert.equal(mail.from, "museum@example.com");
+  }
+});
+
+test("calendars without an explicit time zone still list with a UTC fallback", async () => {
+  const client = clientWith(() =>
+    json({
+      items: [
+        {
+          id: "shared@example.com",
+          summary: "Family",
+          accessRole: "reader",
+        },
+      ],
+    }),
+  );
+  assert.deepEqual(await client.listCalendars(), [
+    {
+      id: "shared@example.com",
+      name: "Family",
+      timeZone: "UTC",
+      accessRole: "reader",
+    },
+  ]);
+});
+
+test("event review falls back to UTC when neither the event nor its calendar has a zone", async () => {
+  const client = clientWith((request) => {
+    const path = new URL(request.url).pathname;
+    if (path.endsWith("/calendarList/primary"))
+      return json({ id: "primary", summary: "Personal", accessRole: "owner" });
+    return json({ ...eventResponse, start: { dateTime: "2026-10-10T10:00:00-07:00" } });
+  });
+  const { event } = await client.reviewEvent("primary", "event-1");
+  assert.equal(event.timeZone, "UTC");
+});
