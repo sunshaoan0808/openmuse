@@ -61,6 +61,7 @@ import { friendlyToolError, recordActivity } from "./live-activity.ts";
 import { backgroundFailure } from "./log.ts";
 import { markdownToHtml, wrapHtmlDocument } from "./markdown-html.ts";
 import { publishRoutes } from "./publish.ts";
+import { rateLimit } from "./rate-limit.ts";
 import { SearchService } from "./search.ts";
 import {
   conversationRecordId,
@@ -135,6 +136,8 @@ export async function createApp(
       onError: (c) => c.json({ error: "请求过大；PDF 需在 10 MB 以内" }, 413),
     }),
   );
+  // 限流在最前：先挡掉超频请求，再进访问日志（否则被 429 的请求也会刷日志）。
+  app.use("/api/*", rateLimit(Boolean(config.trustProxy)));
   // 访问日志：手机报"连不上/超时"时，唯一能判断"请求到底有没有到达服务端"的依据。
   // 只记方法、路径（去掉 query 里的敏感值）、状态码与耗时；不记请求体、不记鉴权头。
   app.use("*", async (c, next) => {
@@ -251,8 +254,16 @@ export async function createApp(
       /^\/api\/files\/[^/]+\/content$|^\/api\/browsers\/[^/]+\/(?:preview|console)$/.test(
         c.req.path,
       );
+    // 签名 URL 只授予它那个页面真正需要的请求：读，以及控制台的输入。
+    // 不这么做的话，一条签名链接对同一路径的**任何方法**都有效（含 DELETE/PUT），
+    // 等于一张万能通行证。HEAD 按 GET 算 —— 浏览器预检和缓存校验会发它。
+    // 上游同修：CopilotKit/openmuse 62be601
+    const method = c.req.method === "HEAD" ? "GET" : c.req.method;
+    const signedMethodOk =
+      (method === "GET" && signedRoute) ||
+      (method === "POST" && /^\/api\/browsers\/[^/]+\/console$/.test(c.req.path));
     const owner =
-      signedRoute && c.req.query("signature")
+      signedMethodOk && c.req.query("signature")
         ? auth.verify(new URL(c.req.url))
         : await auth.owner(c.req.header("authorization"));
     c.set("owner", owner);
