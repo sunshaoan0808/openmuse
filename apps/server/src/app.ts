@@ -254,8 +254,16 @@ export async function createApp(
       /^\/api\/files\/[^/]+\/content$|^\/api\/browsers\/[^/]+\/(?:preview|console)$/.test(
         c.req.path,
       );
+    // 签名 URL 只授予它那个页面真正需要的请求：读，以及控制台的输入。
+    // 不这么做的话，一条签名链接对同一路径的**任何方法**都有效（含 DELETE/PUT），
+    // 等于一张万能通行证。HEAD 按 GET 算 —— 浏览器预检和缓存校验会发它。
+    // 上游同修：CopilotKit/openmuse 62be601
+    const method = c.req.method === "HEAD" ? "GET" : c.req.method;
+    const signedMethodOk =
+      (method === "GET" && signedRoute) ||
+      (method === "POST" && /^\/api\/browsers\/[^/]+\/console$/.test(c.req.path));
     const owner =
-      signedRoute && c.req.query("signature")
+      signedMethodOk && c.req.query("signature")
         ? auth.verify(new URL(c.req.url))
         : await auth.owner(c.req.header("authorization"));
     c.set("owner", owner);
