@@ -186,7 +186,9 @@ export class ConversationAgent extends AbstractAgent {
         let agent: ReturnType<typeof tanstackAgent> | null = null;
         let subscription: { unsubscribe(): void } | undefined;
         void (async () => {
-          const assistant = await loadAssistantContext(this.service, this.owner);
+          const assistant = await loadAssistantContext(this.service, this.owner, {
+            storyMode: this.config.storyMode,
+          });
           agent = tanstackAgent({
             model: this.config.model ?? "openai/unconfigured",
             maxSteps: 10,

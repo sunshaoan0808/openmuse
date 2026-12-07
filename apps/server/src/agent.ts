@@ -60,7 +60,8 @@ export function makeRuntime(
   const agents: AgentsFactory = async ({ request }) => {
     const owner = await auth.owner(request.headers.get("authorization") ?? undefined);
     // 角色 + 长期记忆（两个引擎共用同一段；读不到则返回空片段，行为与接入前一致）。
-    const contextBlock = (await loadAssistantContext(service, owner)).block;
+    const contextBlock = (await loadAssistantContext(service, owner, { storyMode: config.storyMode }))
+      .block;
     return {
       default:
         config.agentEngine === "mastra"

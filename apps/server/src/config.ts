@@ -70,6 +70,8 @@ export interface Config {
   computerDeploymentId?: string;
   allowedOrigins: string[];
   trustProxy?: boolean;
+  /** 剧本模式：让回复按分区标签输出。默认关 —— agent 模式不该被分区契约污染。 */
+  storyMode?: boolean;
 }
 
 /** Pinned so live rankings do not shift when TypeSafe moves the `jev-latest` alias. */
@@ -200,6 +202,7 @@ export function readConfig(): Config {
     // Only trust X-Forwarded-For/X-Real-IP when the deployment is known to sit
     // behind a proxy that sets them; otherwise a direct caller can spoof them.
     trustProxy: process.env.TRUST_PROXY === "true",
+    storyMode: process.env.STORY_MODE === "true",
   };
   if (
     mode === "live" &&
