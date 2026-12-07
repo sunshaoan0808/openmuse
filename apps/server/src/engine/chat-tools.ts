@@ -288,7 +288,7 @@ export function chatTools(ctx: ChatToolContext): NeutralTool[] {
       name: "create_goal",
       risk: "moderate",
       description:
-        "保存一个用户明确提出的目标（结果）及其里程碑。目标不是任务：目标是「想达到什么」，任务是「要做什么」，具体执行交给任务系统。适用于「帮我达成 XX」「我想在 N 月前完成 XX」这类表述。里程碑要可验证（有明确完成条件），不要写成感受或过程描述。参数完全相同（同标题同描述）的重复调用会返回同一条目标，不会产生副本；但标题或描述改一个字就是另一个目标，所以同一个目标要改内容请先查出它已有的 id，不要重复创建。",
+        "保存一个用户明确提出的目标（结果）及其里程碑。目标不是任务：目标是「想达到什么」，任务是「要做什么」，具体执行交给任务系统。适用于「帮我达成 XX」「我想在 N 月前完成 XX」这类表述。里程碑要可验证（有明确完成条件），不要写成感受或过程描述。title 必填，写成一句话的结果（如「年底前跑完半马」）。",
       parameters: goalInputSchema,
       execute: async (args) =>
         ctx.service.createGoal(
