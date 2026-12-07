@@ -60,7 +60,11 @@ export function createMastraChatAgent(
    * 却要让模型每轮先把它当输入读一遍（首字延迟的主要来源之一），
    * 还会诱使模型在写景时突然去调工具。
    */
-  options: { storyMode?: boolean } = {},
+  options: {
+    storyMode?: boolean;
+    /** 本轮的循环上限：聊天给小的（超了就转后台任务），任务里给大的。 */
+    maxSteps?: number;
+  } = {},
 ): MastraAgent | undefined {
   // 每请求一个 requestKey：与自带引擎一致——同一请求内重试不会重复建任务/目标，跨请求则会新建。
   const requestKey = randomUUID();
@@ -180,6 +184,8 @@ export function createMastraChatAgent(
   // MastraAgent 桥在内部调 agent.stream() 时**不转发** maxSteps（AgentConfig 里也没有这个字段），
   // 而 Mastra 默认步数较小，多步工具任务会提前停。这里在实例上包一层 stream 注入该选项，
   // 不改 node_modules、不动桥的私有实现。
+  // 注意：下面 stream 包装器的形参也叫 options（类型是 never），不能用它读配置。
+  const chatMaxSteps = options?.maxSteps ?? 10;
   const stream = agent.stream.bind(agent);
   agent.stream = ((messages: never, options?: never) => {
     // 每轮刷新用户原话（跨语言兜底搜索要用它）
@@ -204,7 +210,7 @@ export function createMastraChatAgent(
       withContext as never,
       {
         ...opts,
-        maxSteps: 10,
+        maxSteps: chatMaxSteps,
         // 与自带引擎的 MODEL_MAX_RETRIES 对齐（AI SDK 侧的重试次数）
         maxRetries: MODEL_MAX_RETRIES,
         abortSignal: runAbort.signal,
@@ -277,8 +283,26 @@ export function createMastraChatAgent(
         });
       return reportStepLimit(
         attempt(1),
-        10,
-        "我达到了本轮步数上限还没收尾。回复“继续”，我接着做。",
+        chatMaxSteps,
+        async ({ steps }: { steps: number }) => {
+          // 走到步数上限还没收尾 = 这不是「几句能答完」的事。转成后台任务，
+          // 由 worker 继续做（它能跑很久、能在 App 关掉后继续）。
+          const ask = lastUserText((input as { messages?: unknown[] }).messages ?? []) ?? "";
+          try {
+            const task = await ctx.service.createTask(
+              ctx.owner,
+              {
+                kind: "agent",
+                prompt: `${ask}\n\n（这一轮已经在聊天里试了 ${steps} 步还没做完，接下来把它做完。）`,
+                threadId: (input as { threadId?: string }).threadId,
+              },
+              key("chat-escalate", { steps }),
+            );
+            return `这活儿要多步，我转到后台继续了（任务 ${String(task.id).slice(0, 8)}）。关掉 App 也会跑完，进展在 Activity 里。`;
+          } catch {
+            return "这活儿要多步，这一轮放不下。说「继续」我就接着做。";
+          }
+        },
       ).pipe(mergeMap((events) => events));
     }) as typeof target.run;
 

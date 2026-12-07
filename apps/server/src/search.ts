@@ -375,7 +375,9 @@ export class SearchService {
     if (!clean) throw new AppError("请输入要搜索的内容", 400);
     const { results, backend } = await this.serp(owner, threadId, clean, options.signal);
     const count = Math.min(Math.max(options.count ?? 6, 1), 10);
-    const read = Math.min(Math.max(options.read ?? 0, 0), 4);
+    // 搜索里最多顺带读 1 页：实测每次页面读取 10~30 秒（薄页面回落浏览器），
+    // 读 2 页常把一次 search_web 拖到 40 秒以上。需要全文时模型会显式调 read_pages。
+    const read = Math.min(Math.max(options.read ?? 0, 0), 1);
     const trimmed = results.slice(0, count);
     const pages = read
       ? await this.readPages(
