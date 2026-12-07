@@ -521,8 +521,14 @@ export function chatTools(ctx: ChatToolContext): NeutralTool[] {
       }),
       execute: async ({ url, question }) => {
         ctx.signal.throwIfAborted();
+        let shot: Awaited<ReturnType<typeof ctx.service.browser.screenshotForThread>>;
         try {
-          const shot = await ctx.service.browser.screenshotForThread(ctx.owner, ctx.threadId, url);
+          shot = await ctx.service.browser.screenshotForThread(ctx.owner, ctx.threadId, url);
+        } catch (error) {
+          ctx.signal.throwIfAborted();
+          return { error: error instanceof Error ? error.message : "页面截图失败" };
+        }
+        try {
           const seen = await lookAtImage(
             shot.bytes,
             "image/jpeg",
@@ -533,7 +539,33 @@ export function chatTools(ctx: ChatToolContext): NeutralTool[] {
           return { url: shot.session.url, title: shot.session.title, ...seen };
         } catch (error) {
           ctx.signal.throwIfAborted();
-          return { error: error instanceof Error ? error.message : "页面截图失败" };
+          // 视觉模型可能没配（生产 cpa 只有纯文本模型）——这时只回一个错误，模型会
+          // 反反复复「再看一眼」。退回页面正文，让它能接着判断。
+          const reason = error instanceof Error ? error.message : "视觉模型不可用";
+          try {
+            const page = await ctx.service.browser.htmlForThread(
+              ctx.owner,
+              ctx.threadId,
+              shot.session.url,
+              ctx.signal,
+            );
+            const text = page.html
+              .replace(/<script[\s\S]*?<\/script>/gi, " ")
+              .replace(/<style[\s\S]*?<\/style>/gi, " ")
+              .replace(/<[^>]+>/g, " ")
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, 4000);
+            return {
+              url: shot.session.url,
+              title: shot.session.title,
+              degraded: true,
+              warning: `看不了截图（${reason.slice(0, 120)}），已退回页面正文；需要精确结构请用 page_elements`,
+              text,
+            };
+          } catch {
+            return { error: reason };
+          }
         }
       },
     }),
