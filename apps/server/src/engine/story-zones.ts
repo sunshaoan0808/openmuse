@@ -1,145 +1,16 @@
 /**
- * 剧本分区契约 —— 让角色扮演输出有结构，而不是一大段散文。
+ * 剧本分区契约 —— 实现在 `packages/domain/src/story-zones.ts`。
  *
- * 灵感来自互动小说平台（dianziji 的卡）的做法：**要求模型把回复放进固定分区标签里**，
- * 前端再按 zone 渲染成不同 UI 块（正文 / 状态栏 / 隐藏心声 / 行动选项）。
- * 没有这层契约，输出就只是普通对话，加多少记忆都不像剧本。
- *
- * 设计取舍：
- *
- * 1. **默认关闭**。OpenMuse 的核心是 agent（调工具、写文件、跑命令）。分区标签会跟
- *    工具调用打架（模型可能把 delegate_task 塞进 <narrative>），所以只在剧本模式开。
- * 2. **纯函数 + 零 IO**。提示词拼装与解析都做成纯函数，能单测，不依赖 db/db/网络。
- * 3. **解析容错优先**。模型会抖：标签写错、只开不闭、把内容写在标签外。
- *    解析器宁可把无标签的部分当成 narrative，也不能丢内容。
+ * 为什么放共享包：前端也要用同一个解析器。mobile 从不跨到 `apps/server`
+ * （项目边界），只从 `packages/domain` 取。放一份实现、两处引用，
+ * 避免解析规则在服务端和客户端各写一遍再慢慢漂移。
  */
-
-/** 一个分区的定义。`kind: yaml` 表示这一区是键值对，前端可以按行渲染成状态面板。 */
-export type ZoneSpec = {
-  /** 标签名，必须能当 XML 标签用（字母开头，只含字母数字下划线连字符） */
-  zone: string;
-  /** 给人看的名字，也写进提示词 */
-  label: string;
-  /** yaml：键值对（状态栏）；markdown：自由文本（正文/心声）；list：一行一个选项 */
-  kind: "yaml" | "markdown" | "list";
-  /** 额外的写作要求，接在标签说明后面 */
-  instruction?: string;
-  /** false = 这一区不输出（用户关掉了） */
-  enabled?: boolean;
-};
-
-/** 默认四分区：正文 / 状态 / 心声 / 行动。短小，够撑起"像剧本"的体感。 */
-export const DEFAULT_STORY_ZONES: ZoneSpec[] = [
-  { zone: "narrative", label: "正文", kind: "markdown" },
-  {
-    zone: "status",
-    label: "状态",
-    kind: "yaml",
-    instruction: "只写会随剧情变化的客观状态（地点、时间、持有物、关系数值）。没有变化就省略这一区。",
-  },
-  {
-    zone: "thoughts",
-    label: "心声",
-    kind: "markdown",
-    instruction: "角色此刻没说出口的想法，一到两句。玩家看得到字，但角色不会承认说过。",
-  },
-  { zone: "actions", label: "可选行动", kind: "list", instruction: "3 到 4 条，每条一句话，是玩家可以接着做的事。" },
-];
-
-function usableZones(zones: ZoneSpec[]): ZoneSpec[] {
-  return zones.filter((z) => z && z.enabled !== false && /^[A-Za-z][\w-]*$/.test(z.zone));
-}
-
-/**
- * 拼出"必须按分区输出"的系统提示词片段。空清单返回空串，行为与未接入时一致。
- */
-export function zoneInstructions(zones: ZoneSpec[] = DEFAULT_STORY_ZONES): string {
-  const list = usableZones(zones);
-  if (!list.length) return "";
-
-  const lines = [
-    "",
-    "",
-    "【输出格式·必须遵守】每次回复都必须把所有内容放进下列分区标签里。",
-    "标签名一字不差，不可省略、不可嵌套。标签之外不要写任何字 ——",
-    "不要写思考过程、分析、计划、解释或英文说明，回复必须从第一个分区标签开始、到最后一个分区标签结束。",
-  ];
-  for (const z of list) {
-    const hint =
-      z.kind === "yaml"
-        ? "（每行一个「键: 值」）"
-        : z.kind === "list"
-          ? "（每行一条，行首不加符号）"
-          : "";
-    lines.push(`<${z.zone}>…${z.label}…</${z.zone}>${hint}${z.instruction ? ` ${z.instruction}` : ""}`);
-  }
-  lines.push("正文写作要求：第二人称「你」视角；对话用「」包裹；短句、克制、贴合场景氛围；自然承接上文的动作与对白。");
-  return lines.join("\n");
-}
-
-export type ZoneBlock = {
-  zone: string;
-  label: string;
-  kind: ZoneSpec["kind"];
-  content: string;
-};
-
-export type ParsedStoryReply = {
-  /** 按出现顺序的分区块；未知标签归到 kind='markdown'。 */
-  blocks: ZoneBlock[];
-  /** 标签之外漏出来的文字（模型没按格式写）。非空时前端应当照样显示，不能丢。 */
-  stray: string;
-  /** 是否真的解析出至少一个已知分区 —— false 说明这一轮模型没按契约走。 */
-  conformed: boolean;
-};
-
-const TAG = /<([A-Za-z][\w-]*)(?:\s[^>]*)?>([\s\S]*?)<\/\1\s*>/g;
-
-/**
- * 把模型回复切成分区块。
- *
- * 容错规则（都是有意的）：
- * - 只开不闭的标签：当成普通文字留在 stray 里，不猜它到哪里结束。
- * - 标签外的文字：进 stray，不丢。
- * - 未知标签：保留为 markdown 块（以后加新分区不用改解析器）。
- * - 已知分区一个都没有：conformed=false，调用方应该把整段当普通回复渲染。
- */
-export function parseStoryReply(
-  text: string,
-  zones: ZoneSpec[] = DEFAULT_STORY_ZONES,
-): ParsedStoryReply {
-  const specs = new Map(usableZones(zones).map((z) => [z.zone, z]));
-  const source = typeof text === "string" ? text : "";
-  const blocks: ZoneBlock[] = [];
-  let cursor = 0;
-  let stray = "";
-
-  TAG.lastIndex = 0;
-  for (let m = TAG.exec(source); m; m = TAG.exec(source)) {
-    if (m.index > cursor) stray += source.slice(cursor, m.index);
-    const zone = m[1];
-    const spec = specs.get(zone);
-    blocks.push({
-      zone,
-      label: spec?.label ?? zone,
-      kind: spec?.kind ?? "markdown",
-      content: m[2].trim(),
-    });
-    cursor = m.index + m[0].length;
-  }
-  if (cursor < source.length) stray += source.slice(cursor);
-
-  return {
-    blocks,
-    stray: stray.trim(),
-    conformed: blocks.some((b) => specs.has(b.zone)),
-  };
-}
-
-/**
- * 一轮回复是否"值得展示成分区" —— 给调用方一个单一判断点。
- * 模型偶尔整段不按格式写，这时应该回落到普通 markdown 渲染，而不是显示一排空块。
- */
-export function shouldRenderZones(parsed: ParsedStoryReply): boolean {
-  return parsed.conformed && parsed.blocks.some((b) => b.content.length > 0);
-}
+export {
+  DEFAULT_STORY_ZONES,
+  type ParsedStoryReply,
+  type ZoneBlock,
+  type ZoneSpec,
+  parseStoryReply,
+  shouldRenderZones,
+  zoneInstructions,
+} from "../../../../packages/domain/src/story-zones.ts";

@@ -6,7 +6,7 @@ import {
   parseStoryReply,
   shouldRenderZones,
   zoneInstructions,
-} from "../apps/server/src/engine/story-zones.ts";
+} from "../packages/domain/src/story-zones.ts";
 
 test("zoneInstructions 列出每个分区，并声明标签之外不许写字", () => {
   const text = zoneInstructions();
