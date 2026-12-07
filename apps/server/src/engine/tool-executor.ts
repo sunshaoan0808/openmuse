@@ -472,6 +472,8 @@ export async function runToolCall(
   //    `!granted` 是承重的一环：第 2 步命中授权时必须真的**放行**（单子 §2.2 判定顺序的第 2 条）。
   //    少了它，`needsApproval` 照样成立 —— 用户批准了还是被拦，而那条 `once` 授权
   //    已经在第 2 步被消耗掉，等于批准了个寂寞（这正是本用例钉住的那条）。
+  // 等待期间拿到授权后要跳过下面的拒批分支（见 grantedAfterWait）。
+  let grantedAfterWait = false;
   if (!granted && (needsApproval(assessment) || taintForced)) {
     // 多目标调用缺哪个目标，理由里**点名**（P2b §2.1）：人不点开参数摘要也该知道漏了什么。
     // 只读查询，不消耗任何授权；后端没实现就退化成不点名。
@@ -519,6 +521,7 @@ export async function runToolCall(
               pendingApprovalMessage(tool.name, reason),
             );
           line(`outcome=granted_after_wait approval=${approval.id}`);
+      grantedAfterWait = true;
         } else {
           throw new ToolApprovalPendingError(
             tool.name,
@@ -528,7 +531,10 @@ export async function runToolCall(
         }
       }
     }
-    // 没有审批后端（或登记失败）→ P0 语义：直接拒批，理由仍是那句「没有可用的审批入口」。
+    // 没有审批后端（或登记失败）→ P0 语义：直接拒批。
+    // grantedAfterWait 必须短路：等授权成功后要继续执行，否则会掉进这里 ——
+    // 实测审计里同一毫秒同时出现 granted_after_wait 和 refused 两条。
+    if (!grantedAfterWait) {
     line(`outcome=refused ${where(assessment)} summary=${assessment.summary ?? "-"}`);
     emit("blocked", "refused", assessment, { reason: blockedReason(assessment), args });
     throw new Error(
@@ -538,6 +544,7 @@ export async function runToolCall(
         "不要换个说法再发同一个调用；请把这个动作留给用户自己确认。",
       ),
     );
+    } else line(`outcome=granted_late tool=${tool.name} ${where(assessment)}`);
   }
 
   // 5) 放行 → 执行（工具自己的错误原样抛出，本模块不吞）
