@@ -410,7 +410,7 @@ ssh -p 36090 root@10.7.0.3 '/root/pool_mail.py messages <email> noreply@fish.aud
 
 ### 9.3 待办
 
-#### T1. 任务遇到审批要「等」，不要抛给 ask_user 〔未开工·最高性价比〕
+#### T1. 任务遇到审批要「等」，不要抛给 ask_user 〔2026-12-07 已完成 · `bdc7b68`〕
 
 **现状（2026-12-07 实测）**：`tool-executor.ts` 在 `approval` 分支抛
 `ToolApprovalPendingError`，消息由 `pendingApprovalMessage()` 生成，原文含
@@ -421,10 +421,16 @@ ssh -p 36090 root@10.7.0.3 '/root/pool_mail.py messages <email> noreply@fish.aud
 
 **触发条件（任一）**：后台任务因审批停摆 ≥2 次 / 出现「批了但任务还在问」的现场。
 
-**处理方式**：只在**任务路径**（`ctx.taskId` 存在）改语义 —— 拦截后轮询
-`backend.acquireGrant()`（每 5s，上限 10 分钟），拿到 grant 就原样重试同一个调用；
-超时才抛。聊天路径不动。坑：`once` 授权在 `acquireGrant` 里被消耗，轮询必须只查不取，
-或取到即用。
+**已落地（`5c1cbf5` + `bdc7b68`）**：`ToolCallContext.waitForApprovalMs`，只有任务路径传 5 分钟；
+拦截后每 3 秒 `acquireGrant`，拿到授权原样继续执行。审计证据：
+
+```
+18:41:25  page_act  outcome=awaiting_approval  approval=20261207184125412
+18:41:34  page_act  outcome=granted_after_wait  (9010ms)
+```
+
+坑：第一版只加了类型字段、拦截分支根本没读，审计行没有 `waiting=Ns` 就是没生效的证据。
+
 
 #### T2. 工具改成运行时发现 〔未开工〕
 
@@ -451,6 +457,21 @@ ssh -p 36090 root@10.7.0.3 '/root/pool_mail.py messages <email> noreply@fish.aud
 
 **处理方式**：`finish_task` 加必填 `evidence`（文件路径 / HTTP 200 截图 / 命令输出），
 空证据时任务落 `waiting_input` 而不是 `succeeded`。
+
+#### T5. 第一次放行后，第二次敏感调用被拒〔未定位〕
+
+**现状（2026-12-07 18:41 实测）**：T1 生效、第一次 `page_act` 等待 9 秒后放行；紧接着的第二次
+`page_act` 直接失败，模型转述的理由是 `blockedReason()` 的原文「该能力是敏感能力，当前没有审批入口」。
+那条路径只在 `backend` 为空或 `registerApproval()` 返回 null 时走到。库里此时确实存在一条
+`page_act | session` 授权（18:41:31 创建），且 `acquireGrant` 对非 `once` 授权**不消耗**（`approval-store.ts:149`）。
+
+**为什么先不动**：下一个可疑点是 `store.putApproval` 抛错被吞（只打日志），需要复现时看
+`[approval] 待审批登记失败` 那行；当前没抓到。
+
+**触发条件**：任务里连续两次敏感调用。
+
+**处理方式**：复现时 grep 服务日志的 `[approval] 待审批登记失败`；若为空，再确认
+`getApprovalBackend()` 在任务执行期间是否被重置（`approval-store.ts:360`）。
 
 ### 9.4 耦合点（改配置前必须知道）
 
