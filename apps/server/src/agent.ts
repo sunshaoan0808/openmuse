@@ -61,8 +61,11 @@ export function makeRuntime(
   const agents: AgentsFactory = async ({ request }) => {
     const owner = await auth.owner(request.headers.get("authorization") ?? undefined);
     // 角色 + 长期记忆（两个引擎共用同一段；读不到则返回空片段，行为与接入前一致）。
-    const contextBlock = (await loadAssistantContext(service, owner, { storyMode: config.storyMode }))
-      .block;
+    // 剧本模式必须按「这一次请求的会话」判定 —— 这里曾写死 config.storyMode，
+    // 结果会话级开关在 mastra 上完全失效：用户在 App 里拨了开关，提示词里没有契约。
+    const threadId = await threadIdFromRequest(request);
+    const storyMode = await resolveStoryMode(service.db, owner, threadId, config.storyMode);
+    const contextBlock = (await loadAssistantContext(service, owner, { storyMode })).block;
     return {
       default:
         config.agentEngine === "mastra"

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -300,4 +301,23 @@ test("会话没设过 storyMode 时跟随全局，设过就压过全局", async 
   assert.equal(await resolveStoryMode(store, "o", "unset", true), true);
   assert.equal(await resolveStoryMode(store, "o", "unset", false), false);
   assert.equal(await resolveStoryMode(store, "o", undefined, true), true);
+});
+
+// ── 防回归：mastra 路径必须按会话判定，不能读全局 ────────────────
+// 这个 bug 单测抓不到（agents 工厂要先由运行时调用），线上跑真局才发现：
+// agent.ts 里写死 config.storyMode，会话开关拨了等于没拨。
+// tsc 也不会报 —— resolveStoryMode 只 import 不调用是合法的。
+// 所以这里直接读源码断言调用形状，属于「宁可丑也要拦住」的那类守卫。
+test("agent.ts 的剧本模式必须来自会话，而不是全局开关", () => {
+  const source = readFileSync(
+    new URL("../apps/server/src/agent.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /resolveStoryMode\(/, "必须调用 resolveStoryMode");
+  assert.match(source, /loadAssistantContext\([^)]*\{\s*storyMode\s*\}/, "必须传会话解析出的 storyMode");
+  assert.equal(
+    /\{\s*storyMode:\s*config\.storyMode\s*\}/.test(source),
+    false,
+    "不得把全局 config.storyMode 直接传给 loadAssistantContext",
+  );
 });

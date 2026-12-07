@@ -60,9 +60,14 @@ export function zoneInstructions(zones: ZoneSpec[] = DEFAULT_STORY_ZONES): strin
   const lines = [
     "",
     "",
-    "【输出格式·必须遵守】每次回复都必须把所有内容放进下列分区标签里。",
-    "标签名一字不差，不可省略、不可嵌套。标签之外不要写任何字 ——",
-    "不要写思考过程、分析、计划、解释或英文说明，回复必须从第一个分区标签开始、到最后一个分区标签结束。",
+    "【输出格式·硬性约定】",
+    "下面这套尖括号标签是程序读取用的，不是给人看的装饰。渲染器只认这些标签：",
+    "  写成 <narrative>…</narrative> → 渲染成正文段落",
+    "  写成 **正文** 或 【正文】 或 ## 小标题 → 不会被识别，会当成一整段普通文字显示。",
+    "所以：每一个分区都必须用它自己的标签包起来，标签名一字不差（区分大小写），",
+    "不可省略、不可改名、不可嵌套、不可用 Markdown 语法替代。",
+    "标签之外不要写任何字 —— 不要写思考过程、分析、计划、解释或英文说明。",
+    "回复必须从第一个分区标签开始、到最后一个分区标签结束。",
   ];
   for (const z of list) {
     const hint =
@@ -73,6 +78,14 @@ export function zoneInstructions(zones: ZoneSpec[] = DEFAULT_STORY_ZONES): strin
           : "";
     lines.push(`<${z.zone}>…${z.label}…</${z.zone}>${hint}${z.instruction ? ` ${z.instruction}` : ""}`);
   }
+  lines.push("");
+  lines.push("正确示例（照这个形状写）：");
+  lines.push(
+    list
+      .map((z) => `<${z.zone}>\n（${z.label}内容写在这里）\n</${z.zone}>`)
+      .join("\n"),
+  );
+  lines.push("");
   lines.push("正文写作要求：第二人称「你」视角；对话用「」包裹；短句、克制、贴合场景氛围；自然承接上文的动作与对白。");
   return lines.join("\n");
 }
