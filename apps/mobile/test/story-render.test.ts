@@ -10,6 +10,7 @@ import {
   stripZoneTags,
   zoneIcon,
 } from "../src/story-render.ts";
+import { parseStoryReply } from "../../../packages/domain/src/story-zones.ts";
 
 const blk = (zone: string, content = "x"): StoryBlock => ({
   zone,
@@ -113,4 +114,46 @@ test("zoneIcon 已知给图标，未知给通用", () => {
   assert.equal(zoneIcon("status"), "📋");
   assert.equal(zoneIcon("thoughts"), "💭");
   assert.equal(zoneIcon("whatever"), "▪");
+});
+
+// ── 能力协商的另一半：收到未声明的分区也不能吞内容 ──────────────────
+// 服务端已经会按客户端上报的能力过滤，但版本错配仍可能出现
+// （旧 App 连到新服务端、或客户端缓存了旧的能力表）。这时宁可显示成
+// 带标签的普通段落，也不能白屏或丢字。
+
+test("服务端下发了客户端不认识的分区：内容保留，不吞不崩", () => {
+  const zones = [
+    { zone: "narrative", label: "正文", kind: "markdown" as const },
+    { zone: "inventory", label: "行囊", kind: "list" as const },
+    { zone: "actions", label: "可选行动", kind: "list" as const },
+  ];
+  const text = [
+    "<narrative>你推门进去。</narrative>",
+    "<inventory>",
+    "半块干粮",
+    "一把铜钥匙",
+    "</inventory>",
+    "<actions>",
+    "找个位子坐下。",
+    "</actions>",
+  ].join("\n");
+
+  const parsed = parseStoryReply(text, zones);
+  const byZone = Object.fromEntries(parsed.blocks.map((b) => [b.zone, b.content]));
+  assert.match(byZone.narrative ?? "", /推门进去/);
+  // 未声明的分区必须原样保留内容
+  assert.match(byZone.inventory ?? "", /半块干粮/);
+  assert.match(byZone.inventory ?? "", /铜钥匙/);
+  assert.equal(parsed.stray.trim(), "", "不该有内容掉进 stray");
+});
+
+test("整个分区都不认识时，仍然把字交出来（不返回空）", () => {
+  const zones = [{ zone: "narrative", label: "正文", kind: "markdown" as const }];
+  const text = "<chapter>第二章 雨夜</chapter>\n<narrative>你醒了。</narrative>";
+  const parsed = parseStoryReply(text, zones);
+  // 认识的那个照常解析
+  assert.match(parsed.blocks.find((b) => b.zone === "narrative")?.content ?? "", /你醒了/);
+  // 不认识的那个不能凭空消失：要么进 blocks，要么进 stray
+  const everything = JSON.stringify(parsed);
+  assert.match(everything, /第二章 雨夜/, "未声明分区的内容必须还在结果里");
 });

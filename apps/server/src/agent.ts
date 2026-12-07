@@ -11,7 +11,8 @@ import type { Auth } from "./auth.ts";
 import type { Config } from "./config.ts";
 import { ConversationAgent } from "./engine/conversation.ts";
 import { createMastraChatAgent } from "./engine/mastra-engine.ts";
-import { resolveStoryMode, threadIdFromRequest } from "./threads.ts";
+import { resolveStoryConfig, threadIdFromRequest } from "./threads.ts";
+import { zonesForNames } from "../../../packages/domain/src/story-zones.ts";
 import { loadAssistantContext } from "./engine/assistant-context.ts";
 import type { AgentService } from "./engine/service.ts";
 import { createJevAdapter, type JevAdapter } from "./jev/adapter.ts";
@@ -64,8 +65,18 @@ export function makeRuntime(
     // 剧本模式必须按「这一次请求的会话」判定 —— 这里曾写死 config.storyMode，
     // 结果会话级开关在 mastra 上完全失效：用户在 App 里拨了开关，提示词里没有契约。
     const threadId = await threadIdFromRequest(request);
-    const storyMode = await resolveStoryMode(service.db, owner, threadId, config.storyMode);
-    const contextBlock = (await loadAssistantContext(service, owner, { storyMode })).block;
+    // 开关与「客户端能渲染哪些分区」必须来自同一条会话记录，否则会出现错配。
+    const { storyMode, zones } = await resolveStoryConfig(
+      service.db,
+      owner,
+      threadId,
+      config.storyMode,
+    );
+    // 能力协商：只给客户端渲染得了的分区写指令。没上报过能力（zones=undefined）
+    // 时 zonesForNames 返回全量，与改造前一致。
+    const contextBlock = (
+      await loadAssistantContext(service, owner, { storyMode, zones: zonesForNames(zones) })
+    ).block;
     return {
       default:
         config.agentEngine === "mastra"

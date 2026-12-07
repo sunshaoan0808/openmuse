@@ -21,6 +21,13 @@ export type SavedThread = {
    * delegate_task 写进 <narrative>。undefined = 从未设过（按关闭处理）。
    */
   storyMode?: boolean;
+  /**
+   * 客户端上报的**渲染能力**：它能渲染哪些分区。
+   *
+   * 与 storyMode 分开：开关是「要不要剧本模式」，zones 是「能渲染哪些」。
+   * 没上报过（undefined）时服务端按全量下发，与改造前一致。
+   */
+  zones?: string[];
 };
 
 /** 主会话（App 里始终可用、不可删除的那条）的固定 id。 */
@@ -81,6 +88,7 @@ export function mergeThread(
     autoTitle?: string;
     messageCount?: number;
     storyMode?: boolean;
+    zones?: string[];
     touch?: boolean;
   },
 ): SavedThread {
@@ -100,6 +108,7 @@ export function mergeThread(
     messageCount: Math.max(options.messageCount ?? existing?.messageCount ?? 0, 0),
     // 显式传入才覆盖；不传就沿用现有值（与 archived 同语义）。
     storyMode: options.storyMode ?? existing?.storyMode,
+    zones: options.zones ?? existing?.zones,
   };
 }
 
@@ -128,6 +137,34 @@ export async function resolveStoryMode(
     return thread?.storyMode ?? base;
   } catch {
     return base;
+  }
+}
+
+/**
+ * 一次读齐会话的剧本配置：开关 + 客户端能渲染哪些分区。
+ *
+ * 分开读会多打一次库、也可能读到两次写之间的中间态；两个值必须来自同一条记录，
+ * 否则会出现「开关是新值、能力是旧值」的错配。
+ *
+ * `zones` 为 undefined 表示客户端没上报过能力 —— 调用方应下发全量（与改造前一致）。
+ */
+export async function resolveStoryConfig(
+  db: { get<T>(owner: string, kind: string, id: string): Promise<T | null> | T | null },
+  owner: string,
+  threadId: string | undefined,
+  fallbackStoryMode: boolean | undefined,
+): Promise<{ storyMode: boolean; zones: string[] | undefined }> {
+  const base = fallbackStoryMode ?? false;
+  if (!threadId) return { storyMode: base, zones: undefined };
+  try {
+    const thread = await db.get<{ storyMode?: boolean; zones?: string[] }>(
+      owner,
+      "threads",
+      threadId,
+    );
+    return { storyMode: thread?.storyMode ?? base, zones: thread?.zones };
+  } catch {
+    return { storyMode: base, zones: undefined };
   }
 }
 

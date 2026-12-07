@@ -7,6 +7,7 @@ import { after, before, test } from "node:test";
 import { createApp } from "../apps/server/src/app.ts";
 import type { Config } from "../apps/server/src/config.ts";
 import { createStore, type Store } from "../apps/server/src/db.ts";
+import { STORY_ZONE_NAMES, zoneInstructions, zonesForNames } from "../packages/domain/src/story-zones.ts";
 import {
   mainThreadId,
   mergeThread,
@@ -313,11 +314,104 @@ test("agent.ts 的剧本模式必须来自会话，而不是全局开关", () =>
     new URL("../apps/server/src/agent.ts", import.meta.url),
     "utf8",
   );
-  assert.match(source, /resolveStoryMode\(/, "必须调用 resolveStoryMode");
-  assert.match(source, /loadAssistantContext\([^)]*\{\s*storyMode\s*\}/, "必须传会话解析出的 storyMode");
+  // 开关与「客户端能渲染哪些分区」必须来自同一条会话记录（resolveStoryConfig），
+  // 或至少是按会话解析的 storyMode —— 两者都算合格，读全局一律不合格。
+  assert.match(
+    source,
+    /resolveStoryConfig\(|resolveStoryMode\(/,
+    "必须按会话解析剧本配置",
+  );
+  assert.match(
+    source,
+    /loadAssistantContext\([^)]*\{\s*storyMode[\s,}]/,
+    "必须传会话解析出的 storyMode",
+  );
   assert.equal(
     /\{\s*storyMode:\s*config\.storyMode\s*\}/.test(source),
     false,
     "不得把全局 config.storyMode 直接传给 loadAssistantContext",
   );
+});
+
+// ── P2 能力协商：客户端只声明两个分区，服务端只下发两个 ──────────────
+// 目的不是省字，是让「服务端加了新分区」不会把旧客户端搞成显示乱码：
+// 旧客户端不声明，就收不到它渲染不了的那部分。
+
+test("客户端上报两个分区时，会话上只记这两个", async () => {
+  const r = await app.request("/api/threads/zones-two", {
+    method: "PATCH",
+    headers: headers(),
+    body: JSON.stringify({ storyMode: true, zones: ["narrative", "actions"] }),
+  });
+  assert.equal(r.status, 200);
+  assert.deepEqual((await r.json()).thread.zones, ["narrative", "actions"]);
+});
+
+test("未上报分区时不写 zones（服务端据此按全量下发）", async () => {
+  const r = await app.request("/api/threads/zones-none", {
+    method: "PATCH",
+    headers: headers(),
+    body: JSON.stringify({ storyMode: true }),
+  });
+  assert.equal((await r.json()).thread.zones, undefined);
+});
+
+test("非法分区名被拒（422），不能把垃圾写进能力表", async () => {
+  const r = await app.request("/api/threads/zones-bad", {
+    method: "PATCH",
+    headers: headers(),
+    body: JSON.stringify({ storyMode: true, zones: ["narrative", "garbage"] }),
+  });
+  assert.equal(r.status, 422);
+});
+
+test("只改名字不会把上报的能力冲掉", async () => {
+  await app.request("/api/threads/zones-keep", {
+    method: "PATCH",
+    headers: headers(),
+    body: JSON.stringify({ zones: ["status", "actions"] }),
+  });
+  const renamed = await app.request("/api/threads/zones-keep", {
+    method: "PATCH",
+    headers: headers(),
+    body: JSON.stringify({ name: "带能力" }),
+  });
+  const thread = (await renamed.json()).thread;
+  assert.equal(thread.name, "带能力");
+  assert.deepEqual(thread.zones, ["status", "actions"]);
+});
+
+test("zonesForNames：交集、全量、空能力、未知名", async () => {
+  // 两个 → 只留两个，顺序按默认分区表
+  assert.deepEqual(
+    zonesForNames(["actions", "narrative"]).map((z) => z.zone),
+    ["narrative", "actions"],
+  );
+  // undefined / 空数组 → 全量（旧客户端不传，行为与改造前一致）
+  assert.equal(zonesForNames(undefined).length, STORY_ZONE_NAMES.length);
+  assert.equal(zonesForNames([]).length, STORY_ZONE_NAMES.length);
+  // 一个都不认识 → 空数组（调用方据此判定不进分区模式）
+  assert.deepEqual(zonesForNames(["nope"]), []);
+  // 重复与空白不影响
+  assert.deepEqual(
+    zonesForNames([" narrative ", "narrative"]).map((z) => z.zone),
+    ["narrative"],
+  );
+});
+
+test("只声明两个分区时，下发的指令里只有那两个（P2 验收条件）", () => {
+  const specs = zonesForNames(["narrative", "actions"]);
+  const text = zoneInstructions(specs);
+  assert.match(text, /<narrative>/, "声明了就应该有");
+  assert.match(text, /<actions>/, "声明了就应该有");
+  assert.doesNotMatch(text, /<status>/, "没声明就不该下发");
+  assert.doesNotMatch(text, /<thoughts>/, "没声明就不该下发");
+});
+
+test("客户端声明了零个可识别分区时，不产生任何分区指令", () => {
+  // 正常路径上 PATCH 的 enum 会挡掉非法名；这里是防御性行为：
+  // 万一能力表与分区表错配，宁可不进分区模式，也不下发渲染不了的分区。
+  const specs = zonesForNames(["unknown_only"]);
+  assert.deepEqual(specs, []);
+  assert.equal(zoneInstructions(specs).trim(), "");
 });

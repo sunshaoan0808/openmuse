@@ -156,3 +156,25 @@ export function parseStoryReply(
 export function shouldRenderZones(parsed: ParsedStoryReply): boolean {
   return parsed.conformed && parsed.blocks.some((b) => b.content.length > 0);
 }
+
+/**
+ * 客户端渲染能力 → 服务端该下发哪些分区。
+ *
+ * 这是「能力协商」的服务端一半：客户端只上报它渲染得了的分区名，
+ * 服务端就只给这些分区写指令。没协商过的旧客户端不传，按全量下发
+ * （与改造前一致，不会因为升级服务端而让旧 App 少见到内容）。
+ *
+ * 不认识的**名字**直接丢掉（不报错）：客户端可能比服务端新，报了个我们还
+ * 没有校验规则的分区；丢掉比让它污染指令更安全。
+ *
+ * 返回空数组表示「客户端一个都不支持」—— 调用方应据此判定不该进分区模式，
+ * 而不是下发一份它渲染不了的全量契约。
+ */
+export function zonesForNames(names: readonly string[] | undefined | null): ZoneSpec[] {
+  if (!names || !names.length) return DEFAULT_STORY_ZONES;
+  const wanted = new Set(names.map((n) => n.trim()).filter(Boolean));
+  return DEFAULT_STORY_ZONES.filter((z) => wanted.has(z.zone));
+}
+
+/** 合法的分区名（给接口校验用；新增分区时这里要同步）。 */
+export const STORY_ZONE_NAMES: readonly string[] = DEFAULT_STORY_ZONES.map((z) => z.zone);
