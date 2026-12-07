@@ -539,6 +539,18 @@ monitors.ts   ← 本仓不存在
 
 ---
 
+## 💳 模型通道（2026-12-07 切换）
+
+- **生产（`/home/ubuntu/openmuse/.env`）现走 cpa 付费**：`http://10.7.0.3:8317/v1`
+  + `deepseek-v4.1-flash`。原因：zen 免费池（`10.7.0.1:9527`）的 `/v1/models` 正常，
+  但补全请求 45s 零字节，网关返回 `502 connect ECONNREFUSED 10.7.0.4:8787` ——
+  是它自己的上游掉了。
+- 备份：`.env.bak-20261207-092538`（zen 配置，改回去直接覆盖 + 重启）。
+- **cpa 是 round-robin**：opencode 与 commandcode 两家轮流出这个型号，commandcode
+  key#1 余额耗尽时约 1/4 概率 400。表现为 App 偶发报错，不是代码问题。
+  要严格只走 opencode，得在 CPA 侧把 commandcode 置 `disabled: true`（用户在 CPA 操作）。
+- 切回免费池的条件：zen 的补全请求能稳定返回正文（不是只看 `/v1/models`）。
+
 ## ⚠️ 运维耦合点（改配置前必读）
 
 ### TRUST_PROXY 依赖反向代理设置 `X-Forwarded-For`
