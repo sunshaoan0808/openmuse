@@ -354,13 +354,18 @@ export async function executeModelTask(
   // 把「跑一轮模型」抽出来：任务不再是一轮定生死。
   // 之前只要模型吐过文字就直接 finish()，于是「我这就去收验证码」这种进度汇报
   // 被当成完成 —— 实测 fish.audio 注册任务就这么假成功，一封信都没发出去。
+  // 续跑必须带上历史：每轮只发一条新指令，模型会当成新任务从头再来
+  // （实测连跑三轮都回到「我先从邮箱池开始」）。这里把上一轮的文字和指令都累积进来。
+  const history: { id: string; role: "user" | "assistant"; content: string }[] = [];
   const runOnce = async (content: string) => {
     text = "";
     runError = undefined;
+    const messages = [...history, { id: randomUUID(), role: "user" as const, content }];
+    history.push({ id: randomUUID(), role: "user", content });
     const input: RunAgentInput = {
       threadId: task.id,
       runId: randomUUID(),
-      messages: [{ id: randomUUID(), role: "user", content }],
+      messages,
       state: {},
       tools: [],
       context: [],
@@ -403,7 +408,10 @@ export async function executeModelTask(
       });
     });
     if (runError) throw new Error(runError);
-    if (text) await ctx.event("step", "智能体更新", text.slice(0, 12000));
+    if (text) {
+      history.push({ id: randomUUID(), role: "assistant", content: text });
+      await ctx.event("step", "智能体更新", text.slice(0, 12000));
+    }
   };
 
   await runOnce(
