@@ -330,13 +330,11 @@ export async function executeModelTask(
           .describe("完成的具体凭据：文件路径、HTTP 状态、命令输出摘要、掩码后的 key"),
       }),
       async ({ summary, evidence }) => {
+        // 统一记成 user：这是模型的**声明**，不是抓回来的观测。记成 web/file 会污染
+        // 证据计数（实测把「读了两个网页」算成了四个）。
         const cited = evidence.map((line, index) => ({
           id: `finish-${Date.now()}-${index}`,
-          kind: /^https?:/i.test(line)
-            ? ("web" as const)
-            : /[\\/]/.test(line)
-              ? ("file" as const)
-              : ("user" as const),
+          kind: "user" as const,
           title: line.slice(0, 120),
           excerpt: line,
         }));

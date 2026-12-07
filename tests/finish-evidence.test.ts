@@ -22,5 +22,5 @@ test("证据会写进任务，完成结果可追溯", () => {
   const start = source.indexOf('"finish_task",');
   const block = source.slice(start, start + 2200);
   assert.match(block, /evidence: \[\.\.\.task\.evidence, \.\.\.cited\]/, "证据没进 checkpoint");
-  assert.match(block, /kind: \/\^https\?:\/i\.test\(line\)/, "没有按来源分类证据");
+  assert.match(block, /kind: "user" as const/, "声明类证据应记为 user");
 });
