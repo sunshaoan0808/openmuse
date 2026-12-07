@@ -411,7 +411,7 @@ export async function executeModelTask(
   );
 
   // 没调 finish_task、计划还有没做完的步骤、文字又像一句进度 —— 续跑，别停下。
-  for (let round = 1; round <= 2 && !outcome; round += 1) {
+  for (let round = 1; round <= 5 && !outcome; round += 1) {
     const pending = (task.plan ?? []).filter((step) => step.status !== "succeeded");
     const looksUnfinished = pending.length > 0 || text.trim().length < 400;
     if (!looksUnfinished) break;
@@ -422,9 +422,9 @@ export async function executeModelTask(
       todo ? `还没做完：${todo.slice(0, 200)}` : "上一轮没有调用 finish_task",
     );
     await runOnce(
-      `继续执行，不要停下来汇报进度。${
-        todo ? `计划里还没做完的是：${todo}。` : ""
-      }直接调用需要的工具把剩下的活干完；全部完成后调用 finish_task 汇总结果并给出结论。`,
+      `不要重新规划、不要复述计划，直接做下一步动作（你现在应该调用工具，而不是写文字）。${
+        todo ? `剩余步骤：${todo}。` : ""
+      }只有真正拿到结果后才调用 finish_task；中途不要用 ask_user。`,
     );
   }
   if (runError) throw new Error(runError);
