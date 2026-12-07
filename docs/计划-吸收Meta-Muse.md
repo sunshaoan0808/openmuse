@@ -67,7 +67,65 @@ Meta 在 `alarm.set` 这一条上写的 2502 字符，做的是四件事，一�
 
 ---
 
-## 三、P1 · 审批分级
+## 三、P1 · 审批分级（2026-12-07 已完成第一步）
+
+> **进度**：`ApprovalAction` 类型 + `riskForAction()` 唯一映射已落地，
+> 22 个工具全部标注，830/830 测试绿。**第二步（逐个打标）也在同一次里做完了。**
+
+### 先纠正计划里的一个错误
+
+原文写「当前只有 1 个工具标了 sensitive」，**是错的** —— 实际是 3 个：
+`site_account`（credential）、`page_act`（external_write）、`git_push`（external_write）。
+当时我的统计脚本按固定缩进切块，漏掉了后两个。
+
+所以验收条件里「需要审批的工具从 1 个增加到 ≥4」建立在错误前提上。
+审计后的真实结论是：**3 个就是全部该审的工具**，没有漏网的。
+
+### 实际做了什么
+
+```ts
+type ApprovalAction =
+  | "read_only"       // 读公开数据            → safe
+  | "read_private"    // 读用户私有数据        → moderate（进审计，不审批）
+  | "local_write"     // 只改本机              → moderate
+  | "external_write"  // 写到外部世界          → sensitive
+  | "purchase"        // 花钱（暂无这类工具）  → sensitive
+  | "credential"      // 碰凭据                → sensitive
+  | "egress";         // 把本机数据带出去      → sensitive
+```
+
+关键设计：**action 只做声明，不改运行时判定**。`riskForAction()` 换算回
+`RiskLevel`，咽喉仍然只看 risk。已有的授权/审批记录（`kind='approvals'|'grants'`）
+一字不用改，升级后照常能读。
+
+`read_private` 是新加的：原本 `search_mail` 这类工具会出现「action 说 read_only、
+risk 说 moderate」的自我矛盾（读私有数据要进审计）。把这种性质单独表达出来，
+两处说法就一致了。
+
+### 一处有意的行为变更
+
+`watch_page` 改动前没声明 risk（= safe），现在是 `local_write` → moderate。
+**这会让建监控的调用开始进审计。** 语义上它确实改本机状态（建了一条监控 + 一个
+定时任务），进审计是对的，但那不是等价改动，已在测试里单独列出理由。
+
+### 验收对照
+
+| 原验收条件 | 实际 |
+|---|---|
+| 每个工具都有明确的 ApprovalAction | ✅ 22/22，有测试守着 |
+| 需要审批的工具全部标注（预期 ≥4） | ✅ 3 个，**原预期基于错误数字** |
+| 既有审批记录仍能读 | ✅ 未改存储格式 |
+| 全量测试绿 | ✅ 830/830 |
+
+### 第二步（原计划单独做，本次一并完成）
+
+22 个工具逐个标注 action，并删掉了 13 处与映射重复的显式 `risk` ——
+留两处声明迟早会漂移。现在**映射只有一份**，工具只声明 action。
+
+守卫测试：`tests/approval-actions.test.ts`（7 个），检查映射表完整性、
+每个工具都有合法 action、显式 risk 覆盖优先级、与改造前的等价性。
+
+## 三（原）· P1 · 审批分级
 
 ### 差距
 

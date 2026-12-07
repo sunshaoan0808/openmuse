@@ -28,11 +28,13 @@ import {
   taintRequiresApproval,
 } from "./taint.ts";
 import {
+  type ApprovalAction,
   type ApprovalBackend,
   type GrantRecord,
   normalizeTargets,
   pendingApprovalMessage,
   pendingReason,
+  riskForAction,
   type RiskLevel,
 } from "./approvals.ts";
 
@@ -60,6 +62,12 @@ export interface ToolAssessment {
 export interface ToolPolicy {
   name: string;
   risk?: ToolRisk;
+  /**
+   * 动作类型（比 risk 更细）。声明了它就**不必再写 risk** ——
+   * 哨兵用 `riskForAction()` 换算，映射只有一份。
+   * 两者都写时以显式 `risk` 为准（保留给需要偏离默认映射的少数工具）。
+   */
+  action?: ApprovalAction;
   /** 会读到私有数据（邮箱正文、文件、截图…）：放行执行时给线程打污点（P1d）。 */
   readsPrivate?: boolean;
   /** 会把东西发出去（建号 / 提交表单 / 推远端…）：线程有污点时一律走审批（P1d）。 */
@@ -74,6 +82,18 @@ export interface ToolPolicy {
   targets?: (args: unknown) => unknown;
   assess?: (args: unknown) => ToolAssessment | Promise<ToolAssessment>;
   execute: (args: never) => Promise<unknown>;
+}
+
+/**
+ * 工具声明的静态风险。
+ *
+ * 唯一取值口：`action` 换算优先于缺省。**不要在别处直接读 `tool.risk`** ——
+ * 那样会绕过 action 映射，出现「工具声明了 action 却被当成 safe」。
+ */
+export function declaredRisk(tool: ToolPolicy): ToolRisk {
+  if (tool.risk) return tool.risk;
+  if (tool.action) return riskForAction(tool.action);
+  return "safe";
 }
 
 /** 工具调用上下文：给审计用；两个引擎手里都有的东西就这些。 */
@@ -339,7 +359,7 @@ export async function runToolCall(
   const line = (extra: string) =>
     audit(
       `[audit] tool=${tool.name} owner=${ctx.owner ?? "-"} thread=${ctx.threadId ?? "-"} risk=${
-        tool.risk ?? "safe"
+        declaredRisk(tool)
       } ${extra} (${Date.now() - started}ms)`,
     );
   const where = (assessment: ToolAssessment) =>
@@ -364,7 +384,7 @@ export async function runToolCall(
       tool: tool.name,
       owner: ctx.owner ?? AUDIT_FALLBACK_OWNER,
       threadId: ctx.threadId ?? null,
-      risk: assessment.risk ?? tool.risk ?? "safe",
+      risk: assessment.risk ?? declaredRisk(tool),
       outcome,
       decision,
       target: assessment.target ?? null,
@@ -385,7 +405,7 @@ export async function runToolCall(
   const denied = decideDeny(tool.name, deps.denyList);
   if (denied) {
     line("outcome=denied");
-    emit("blocked", "denied", { risk: tool.risk ?? "safe" }, { reason: denied, args });
+    emit("blocked", "denied", { risk: declaredRisk(tool) }, { reason: denied, args });
     throw new Error(
       blockedMessage(tool.name, denied, "改用一个在允许范围内的工具，或者把这件活交给用户自己决定。"),
     );
@@ -413,7 +433,7 @@ export async function runToolCall(
   if (granted && tool.outward) clearTaint(owner, threadId);
 
   // 3) 评估：静态 risk + 逐次 assess 合并（assess 说的算）。P0 语义一字未改。
-  let assessment: ToolAssessment = { risk: tool.risk ?? "safe" };
+  let assessment: ToolAssessment = { risk: declaredRisk(tool) };
   if (!granted && tool.assess) {
     try {
       const perCall = await tool.assess(args);
@@ -421,7 +441,7 @@ export async function runToolCall(
     } catch (error) {
       // 评估自己坏了 → fail closed，不赌
       line(`outcome=assess_failed error=${error instanceof Error ? error.message : String(error)}`);
-      emit("blocked", "assess_failed", { risk: tool.risk ?? "safe" }, {
+      emit("blocked", "assess_failed", { risk: declaredRisk(tool) }, {
         reason: "对这次调用的评估失败了，宁可拦住也不放行",
         args,
       });
@@ -463,7 +483,7 @@ export async function runToolCall(
         tool: tool.name,
         owner,
         threadId,
-        risk: assessment.risk ?? tool.risk ?? "safe",
+        risk: assessment.risk ?? declaredRisk(tool),
         reason,
         args: auditSnapshot(redactResult(args, assessment)),
         // 警告与目标都要带进审批记录：批准时据此把 scope 降成 once（§2.2）、按目标逐条写授权（§2.1）。

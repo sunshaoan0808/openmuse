@@ -23,6 +23,71 @@ import { randomBytes } from "node:crypto";
 /** 风险档位。与 `tool-executor.ts` 的 `ToolRisk` 同形，在那里由本类型重命名而来。 */
 export type RiskLevel = "safe" | "moderate" | "sensitive";
 
+/**
+ * 工具**动作类型** —— 比三档 risk 更细的一层。
+ *
+ * 为什么要它：`RiskLevel` 只回答「危不危险」，回答不了「这件事是什么性质」。
+ * 「发给别人」和「花一笔钱」都是 sensitive，但确认界面与文案完全不同，
+ * 用户看到「要执行一个敏感操作」和看到「要花 199 美元下单」是两回事。
+ *
+ * 这一层只做声明，不改变运行时判定：`riskForAction()` 把它映射回 `RiskLevel`，
+ * 咽喉仍然只看 risk。这样已有的授权 / 审批记录（`kind='approvals'|'grants'`）
+ * 一字不用改，升级后仍能读。
+ */
+export type ApprovalAction =
+  | "read_only" // 读公开数据（网页、公开页面）
+  | "read_private" // 读用户私有数据（邮箱、工作区文件、截图）——进审计，但不必审批
+  | "local_write" // 只改本机：文档、记忆、目标、监控、沙箱内文件
+  | "external_write" // 写到外部世界：提交表单、推远端、发信
+  | "purchase" // 花钱：结账、下单、订阅（当前没有这类工具，类型先留）
+  | "credential" // 碰凭据：建号、取密码、铸 token
+  | "egress"; // 把本机数据带出去
+
+export const APPROVAL_ACTIONS: readonly ApprovalAction[] = [
+  "read_only",
+  "read_private",
+  "local_write",
+  "external_write",
+  "purchase",
+  "credential",
+  "egress",
+];
+
+/**
+ * action → risk 的唯一映射。
+ *
+ * **不要在两处各写一份**：咽喉的判定、工具的静态声明、审计日志都从这里取，
+ * 否则迟早出现「工具说自己 sensitive、咽喉按 moderate 放行」。
+ *
+ * `purchase` 与 `credential` 一律 sensitive —— 花钱和碰密码不存在「默默放行」档。
+ */
+export function riskForAction(action: ApprovalAction): RiskLevel {
+  switch (action) {
+    case "read_only":
+      return "safe";
+    case "read_private":
+      // 不进审批，但一定进审计：读的是用户私有数据，事后要能复盘谁在什么时候读过。
+      return "moderate";
+    case "local_write":
+      return "moderate";
+    case "external_write":
+    case "purchase":
+    case "credential":
+    case "egress":
+      return "sensitive";
+  }
+}
+
+/** 该动作是否一定需要人确认（与 `riskForAction` 同源，避免两套判断）。 */
+export function actionNeedsApproval(action: ApprovalAction): boolean {
+  return riskForAction(action) === "sensitive";
+}
+
+/** 窄化来路不明的字符串；非法一律 false。 */
+export function isApprovalAction(value: unknown): value is ApprovalAction {
+  return typeof value === "string" && (APPROVAL_ACTIONS as readonly string[]).includes(value);
+}
+
 /** 授权的时效档位（单子 §1 的三行，逐字对应）。 */
 export type GrantScope = "once" | "session" | "24h";
 
