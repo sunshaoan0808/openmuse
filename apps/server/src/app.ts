@@ -544,6 +544,7 @@ export async function createApp(
       autoTitle?: string;
       messageCount?: number;
       agentId?: string;
+      storyMode?: boolean;
     } = {},
   ): Promise<SavedThread> => {
     const existing = await db.get<SavedThread>(owner, "threads", id);
@@ -562,7 +563,12 @@ export async function createApp(
   app.patch("/api/threads/:id", async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const patch = z
-      .object({ name: z.string().trim().max(80).optional(), archived: z.boolean().optional() })
+      .object({
+        name: z.string().trim().max(80).optional(),
+        archived: z.boolean().optional(),
+        // 剧本模式开关：按会话切换，agent 模式不受影响。
+        storyMode: z.boolean().optional(),
+      })
       .parse(body ?? {});
     const thread = await ensureThread(c.get("owner"), c.req.param("id"), patch);
     return c.json({ thread });

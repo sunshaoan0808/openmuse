@@ -186,9 +186,10 @@ export class ConversationAgent extends AbstractAgent {
         let agent: ReturnType<typeof tanstackAgent> | null = null;
         let subscription: { unsubscribe(): void } | undefined;
         void (async () => {
-          const assistant = await loadAssistantContext(this.service, this.owner, {
-            storyMode: this.config.storyMode,
-          });
+          // 剧本模式按会话读，不读全局开关：同一台运行时上，
+          // 一条会话在写剧本、另一条在跑 agent 任务，是常态。
+          const storyMode = await this.resolveStoryMode(input.threadId);
+          const assistant = await loadAssistantContext(this.service, this.owner, { storyMode });
           agent = tanstackAgent({
             model: this.config.model ?? "openai/unconfigured",
             maxSteps: 10,
@@ -252,6 +253,26 @@ export class ConversationAgent extends AbstractAgent {
       };
     });
   }
+  /**
+   * 会话级剧本模式：会话记录上显式设过就用它，没设过退回全局 `STORY_MODE`。
+   *
+   * 退回全局是为了兼容已经靠环境变量开着的部署 —— 升级后行为不变；
+   * 一旦用户在 App 里对某条会话拨了开关，就以会话上的值为准。
+   */
+  private async resolveStoryMode(threadId: string | undefined): Promise<boolean> {
+    if (!threadId) return this.config.storyMode ?? false;
+    try {
+      const thread = await this.service.db.get<{ storyMode?: boolean }>(
+        this.owner,
+        "threads",
+        threadId,
+      );
+      return thread?.storyMode ?? this.config.storyMode ?? false;
+    } catch {
+      return this.config.storyMode ?? false;
+    }
+  }
+
   private async sample(prompt: string, key: string, threadId?: string) {
     if (/show.*calendar|what.*calendar|plan my day/i.test(prompt)) {
       const w = await this.service.workspace.snapshot(this.owner);

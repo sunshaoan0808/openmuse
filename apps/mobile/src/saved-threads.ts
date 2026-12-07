@@ -17,6 +17,8 @@ export type SavedThread = {
   createdAt: string;
   updatedAt: string;
   messageCount: number;
+  /** 剧本模式：该会话按分区标签输出。未设过 = 关。 */
+  storyMode?: boolean;
 };
 
 export function useSavedThreads({ enabled }: { enabled: boolean }) {
@@ -68,6 +70,9 @@ export function useSavedThreads({ enabled }: { enabled: boolean }) {
     refetchThreads: () => void load(),
     renameThread: (id: string, name: string) =>
       mutate(`/api/threads/${encodeURIComponent(id)}`, { name }, "PATCH"),
+    /** 剧本模式开关：按会话生效，不影响 agent 模式。 */
+    setStoryMode: (id: string, storyMode: boolean) =>
+      mutate(`/api/threads/${encodeURIComponent(id)}`, { storyMode }, "PATCH"),
     archiveThread: (id: string) =>
       mutate(`/api/threads/${encodeURIComponent(id)}/archive`, {}, "POST"),
     unarchiveThread: (id: string) =>

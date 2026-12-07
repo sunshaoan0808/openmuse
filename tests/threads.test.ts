@@ -6,7 +6,12 @@ import { after, before, test } from "node:test";
 import { createApp } from "../apps/server/src/app.ts";
 import type { Config } from "../apps/server/src/config.ts";
 import { createStore, type Store } from "../apps/server/src/db.ts";
-import { mergeThread, type SavedThread, titleFromMessages } from "../apps/server/src/threads.ts";
+import {
+  mainThreadId,
+  mergeThread,
+  type SavedThread,
+  titleFromMessages,
+} from "../apps/server/src/threads.ts";
 
 let db: Store, app: Awaited<ReturnType<typeof createApp>>["app"], token: string, directory: string;
 const headers = () => ({ Authorization: `Bearer ${token}`, "Content-Type": "application/json" });
@@ -162,4 +167,71 @@ test("标题从第一条用户文本里取，压平空白并截断", () => {
   const long = titleFromMessages([{ role: "user", content: "东".repeat(80) }], 10);
   assert.equal(long?.length, 11);
   assert.ok(long?.endsWith("…"));
+});
+
+// ── 剧本模式按会话走 ──────────────────────────────────────────────
+// 关键点：它是会话属性，不是全局开关。同一台运行时上一条会话写剧本、
+// 另一条跑 agent 必须互不干扰，所以这里既测读写，也测「不传就不变」。
+
+test("剧本模式能按会话打开，且不影响其它会话", async () => {
+  const main = (await listThreads()).find((t) => t.id === mainThreadId);
+  assert.equal(main?.storyMode, undefined, "主会话默认不是剧本模式");
+
+  const opened = await app.request("/api/threads/story-one", {
+    method: "PATCH",
+    headers: headers(),
+    body: JSON.stringify({ storyMode: true }),
+  });
+  assert.equal(opened.status, 200);
+  assert.equal((await opened.json()).thread.storyMode, true);
+
+  const all = await listThreads();
+  assert.equal(all.find((t) => t.id === "story-one")?.storyMode, true);
+  assert.equal(
+    all.find((t) => t.id === mainThreadId)?.storyMode,
+    undefined,
+    "打开一条会话不应把别的会话也变成剧本模式",
+  );
+});
+
+test("剧本模式能关回去", async () => {
+  await app.request("/api/threads/story-two", {
+    method: "PATCH",
+    headers: headers(),
+    body: JSON.stringify({ storyMode: true }),
+  });
+  const off = await app.request("/api/threads/story-two", {
+    method: "PATCH",
+    headers: headers(),
+    body: JSON.stringify({ storyMode: false }),
+  });
+  assert.equal((await off.json()).thread.storyMode, false);
+});
+
+test("只改名字不会把剧本模式冲掉", async () => {
+  // mergeThread 里 storyMode 与 archived 同语义：不传就沿用旧值。
+  // 这条防的是「改名顺手把开关清了」——那种 bug 只在用户重命名时才暴露。
+  await app.request("/api/threads/story-three", {
+    method: "PATCH",
+    headers: headers(),
+    body: JSON.stringify({ storyMode: true }),
+  });
+  const renamed = await app.request("/api/threads/story-three", {
+    method: "PATCH",
+    headers: headers(),
+    body: JSON.stringify({ name: "第三章" }),
+  });
+  const thread = (await renamed.json()).thread;
+  assert.equal(thread.name, "第三章");
+  assert.equal(thread.storyMode, true);
+});
+
+test("storyMode 必须是布尔，字符串会被拒", async () => {
+  const bad = await app.request("/api/threads/story-bad", {
+    method: "PATCH",
+    headers: headers(),
+    body: JSON.stringify({ storyMode: "yes" }),
+  });
+  // Hono 的 Zod 校验失败给 422（不是 400）：断言按框架真实行为写。
+  assert.equal(bad.status, 422);
 });

@@ -13,6 +13,14 @@ export type SavedThread = {
   createdAt: string;
   updatedAt: string;
   messageCount: number;
+  /**
+   * 剧本模式：这条会话按分区标签（narrative/status/thoughts/actions）输出。
+   *
+   * 挂在会话上而不是全局环境变量上，是因为两种模式共用同一条运行时：
+   * 全局开会把 agent 模式的工具调用也塞进分区契约里，模型会开始把
+   * delegate_task 写进 <narrative>。undefined = 从未设过（按关闭处理）。
+   */
+  storyMode?: boolean;
 };
 
 /** 主会话（App 里始终可用、不可删除的那条）的固定 id。 */
@@ -72,6 +80,7 @@ export function mergeThread(
     archived?: boolean;
     autoTitle?: string;
     messageCount?: number;
+    storyMode?: boolean;
     touch?: boolean;
   },
 ): SavedThread {
@@ -89,6 +98,8 @@ export function mergeThread(
     createdAt: existing?.createdAt ?? options.now,
     updatedAt: options.touch === false ? (existing?.updatedAt ?? options.now) : options.now,
     messageCount: Math.max(options.messageCount ?? existing?.messageCount ?? 0, 0),
+    // 显式传入才覆盖；不传就沿用现有值（与 archived 同语义）。
+    storyMode: options.storyMode ?? existing?.storyMode,
   };
 }
 
