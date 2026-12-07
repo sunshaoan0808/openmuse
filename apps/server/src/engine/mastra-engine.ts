@@ -241,6 +241,9 @@ export function createMastraChatAgent(
       // 不这么做的话工具上下文里是笼统的 mastra:<owner>，所有会话的"正在…"会互相串。
       const threadId = (input as { threadId?: unknown }).threadId;
       if (toolContext && typeof threadId === "string") toolContext.threadId = threadId;
+      // 这一轮已经拿到的工具结果：转后台任务时一起带过去，避免 worker 从头重查。
+      const gathered: { name: string; text: string }[] = [];
+      const callingNames = new Map<string, string>();
       const attempt = (n: number): Observable<BaseEvent> =>
         new Observable<BaseEvent>((subscriber) => {
           let produced = false;
@@ -252,6 +255,15 @@ export function createMastraChatAgent(
             }),
           ).subscribe({
             next: (event) => {
+              if (event.type === EventType.TOOL_CALL_START) {
+                const e = event as { toolCallId?: string; toolCallName?: string };
+                if (e.toolCallId) callingNames.set(e.toolCallId, e.toolCallName ?? "tool");
+              } else if (event.type === EventType.TOOL_CALL_RESULT) {
+                const e = event as { toolCallId?: string; content?: unknown };
+                const text = typeof e.content === "string" ? e.content : JSON.stringify(e.content ?? "");
+                if (text && text.length > 40)
+                  gathered.push({ name: callingNames.get(e.toolCallId ?? "") ?? "tool", text });
+              }
               if (event.type === EventType.RUN_STARTED) {
                 // 重试时不再重复发 RUN_STARTED（客户端会把同一 run 当成重新开始）
                 if (n > 1) return;
@@ -288,12 +300,21 @@ export function createMastraChatAgent(
           // 走到步数上限还没收尾 = 这不是「几句能答完」的事。转成后台任务，
           // 由 worker 继续做（它能跑很久、能在 App 关掉后继续）。
           const ask = lastUserText((input as { messages?: unknown[] }).messages ?? []) ?? "";
+        // 只带最近几条、每条截断，总量压在 4K 字符内（任务 prompt 上限 12K）
+        let notes = "";
+        for (const item of gathered.slice(-6)) {
+          const piece = `- ${item.name}: ${item.text.replace(/\s+/g, " ").slice(0, 700)}\n`;
+          if (notes.length + piece.length > 4000) break;
+          notes += piece;
+        }
           try {
             const task = await ctx.service.createTask(
               ctx.owner,
               {
                 kind: "agent",
-                prompt: `${ask}\n\n（这一轮已经在聊天里试了 ${steps} 步还没做完，接下来把它做完。）`,
+                prompt:
+            `${ask}\n\n（这一轮已经在聊天里试了 ${steps} 步还没做完，接下来把它做完。）` +
+            (notes ? `\n\n以下是那几步里已经拿到的资料，可直接使用，不要重复查：\n${notes}` : ""),
                 threadId: (input as { threadId?: string }).threadId,
               },
               key("chat-escalate", { steps }),

@@ -360,7 +360,7 @@ export async function executeModelTask(
   let text = "";
   let runError: string | undefined;
   await new Promise<void>((resolve, reject) => {
-    const timeoutMs = Number(process.env.MODEL_TIMEOUT_MS ?? 900000);
+    const timeoutMs = taskTimeoutMs(task.kind);
     const timeout = setTimeout(() => {
       agent.abortRun();
       reject(new Error(`模型运行超过 ${Math.round(timeoutMs / 60000)} 分钟已超时`));
@@ -407,4 +407,28 @@ export async function executeModelTask(
     question: "这一轮结束前没有拿到完成确认。给它一条后续指令即可继续。",
     state: { ...task.state, lastUpdate: text },
   };
+}
+
+/**
+ * 任务跑模型的总时限，按 kind 区分。
+ *
+ * 原来全局写死 15 分钟：调研类任务实测要 6~9 分钟，余量太薄，
+ * 一次重查询就顶到上限（12:38 那条就是因为这个失败的）。
+ * 监控只做一次页面比对，给短一点；通用任务放宽。
+ * `MODEL_TIMEOUT_MS` 仍可统一覆盖（给排障留口子）。
+ */
+export function taskTimeoutMs(
+  kind: string | undefined,
+  override: string | number | undefined = process.env.MODEL_TIMEOUT_MS,
+): number {
+  const forced = Number(override);
+  if (override !== undefined && override !== "" && Number.isFinite(forced) && forced > 0) return forced;
+  switch (kind) {
+    case "monitor":
+      return 8 * 60_000;
+    case "agent":
+      return 25 * 60_000;
+    default:
+      return 15 * 60_000;
+  }
 }
