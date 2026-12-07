@@ -138,6 +138,8 @@ export async function executeModelTask(
         signal: ctx.signal,
         taskId: task.id,
         secrets: await taskSecrets(service.db, owner, task),
+        // 任务没人守着：被拦下时最多等 5 分钟，批准后自动继续执行。
+        waitForApprovalMs: 5 * 60_000,
       }).filter((entry) => SANDBOX_TOOL_NAMES.has(entry.name)),
     ),
     tool(

@@ -49,6 +49,11 @@ export interface ChatToolContext {
   key: (name: string, value: unknown) => string;
   signal: AbortSignal;
   /**
+   * 被 Sentinel 拦下时最多等多久（毫秒）。只有后台任务会传：没人守着的时候
+   * 「抛错让模型去问用户」等于任务永久停摆；传了值就登记审批后轮询授权。
+   */
+  waitForApprovalMs?: number;
+  /**
    * 最近一条用户消息原文（按需取）。用于跨语言兜底：模型把中文问题翻成英文查询时，
    * 同一次调用里再用用户原话搜一遍并合并，避免翻译本身把用户的语义选掉。
    */
