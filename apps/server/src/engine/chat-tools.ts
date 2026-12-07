@@ -267,7 +267,7 @@ export function chatTools(ctx: ChatToolContext): NeutralTool[] {
       name: "delegate_task",
       risk: "moderate",
       description:
-        "Hand a whole job to the durable server worker. It continues when the app closes and pauses for user input or approval. Use document for a selected email form, finance for imported CSV, plan for a goal plan, agent for other jobs.",
+        "把一整件事交给服务端常驻 worker 去做。任务在 App 关掉后继续跑，需要用户输入或审批时会暂停等他处理，不会自己乱猜。**只要用户要的是「干成一件事」而不是「现在回答我」，就该用它**，不要只在聊天里讲步骤。kind 按场景选：`agent` 通用任务（读资料、整理、写代码以外的活）；`document` 按选中的邮件表单成文；`finance` 处理导入的 CSV；`plan` 给某个目标做计划；`monitor` 定时监控网页（一般直接用 watch_page 更省事）。`prompt` 要写成**可独立执行**的完整交代：目标、已给的材料、边界（不要做什么）、完成标准 —— 它是另一个上下文里的唯一输入，不要写「按上面说的」。需要凭据（git/api/ssh）时用 credentials 声明，服务端会铸一把短时凭据，任务终态自动吊销。返回任务 id 与初始状态；之后用 agent_status 查进展，**不要在没查过之前告诉用户「已完成」**。",
       parameters: createTaskSchema,
       execute: async (args) =>
         ctx.service.createTask(
@@ -323,7 +323,7 @@ export function chatTools(ctx: ChatToolContext): NeutralTool[] {
       risk: "sensitive",
       outward: true,
       description:
-        "创建 / 查询 / 忘记一个网站账户（注册账号）。当用户要「帮我注册个 XX 账号」「在 XX 上建号」「把登录信息存下来」时用它。create 会生成一个强密码（或用你给的），把站点+登录名+密码存起来，并把明文密码返回一次给你填表用；之后用 get 取回密码，用 list 看有哪些账户（只显示密码后 6 位），用 forget 删除。注册流程通常还需要 browse_web + page_act 去填表，以及 read_mail_thread 取邮箱验证码。",
+        "网站账户库：创建 / 取回 / 列出 / 删除注册过的网站账号。用户说「帮我注册个 XX 账号」「在 XX 上建号」「把登录信息存下来」「我的 XX 密码是什么」时用它。四个 action —— create 生成强密码（或用你给的）并存下，**明文只返回这一次**供填表；get 按 id/站点名/登录名取回该账户**含明文密码**（只用于替用户填表，不要在回复里复述密码）；list 只显示密码后 6 位；forget 删除。注册典型流程：create → browse_web 打开注册页 → page_act 填表 → 需要验证码时 search_mail/read_mail_thread → 用 get 里的密码登录确认。密码存在本机账户库，不要写进长期记忆、不要贴进 chat 正文、不要放进文件名。",
       parameters: z.object({
         action: z.enum(["create", "get", "list", "forget"]).describe("要做什么"),
         site: z.string().min(1).max(120).optional().describe("站点名，例如 GitHub（create 必填）"),
@@ -388,7 +388,7 @@ export function chatTools(ctx: ChatToolContext): NeutralTool[] {
     tool({
       name: "watch_page",
       description:
-        "Schedule a public-page condition check requested by the user. The worker records observations and notifies on meaningful changes. Price checks detect explicit USD or dollar prices; no booking is performed.",
+        "监控一个**公开**网页的变化，只在出现有意义的变化时通知。三种条件：`change` 整页有任何变化；`contains` 页面里出现指定文字（不区分大小写）；`price_below` 页面出现低于指定数值的价格。用法：用户说「降价了告诉我」「这个商品有货了提醒我」「这个页面更新了通知我」时建一条。只接受 http/https 公开页面，带用户名密码的地址会被拒。price_below 只认 `$` 或 `USD` 前缀的价格（如 `$199`、`USD 1,299.00`），欧元或人民币标价识别不到，这种情况改用 contains 匹配具体文字。只做监控与通知，不会下单、不会预约。同一 URL + 同一条件重复创建会复用已有监控而不是新建。",
       parameters: monitorInputSchema,
       execute: async (args) => ctx.service.createMonitor(ctx.owner, args, ctx.key("watch", args)),
     }),
@@ -547,7 +547,7 @@ export function chatTools(ctx: ChatToolContext): NeutralTool[] {
       risk: "sensitive",
       outward: true,
       description:
-        "Push a repo from this task's sandbox to its remote. The remote may be a path inside the workspace or an http(s) URL; for http(s) the task's temporary git credential is used via GIT_ASKPASS (the secret never appears on the command line or in git config). Requires the sandbox to allow egress for http(s). Only available inside a task.",
+        "把本任务沙箱里的仓库推到它的远端。remote 可以是工作区内的路径，也可以是 http(s) 地址。走 http(s) 时**令牌不进沙箱**：沙箱只拿一个一次性句柄，push 经本机代理转发，真正的 Authorization 由服务端在转发时加上；转发目标在句柄里写死，客户端改不了主机与仓库。句柄随任务终态失效（凭据吊销后立刻不可用）。需要沙箱允许该代理地址出网，否则会失败。只在任务里可用。这是**不可撤销**的外发动作：推到公共远端等于把内容公开，推之前确认分支与远端对得上；不要为了「试试能不能连上」而推送，也不要往没确认过的远端推。",
       parameters: z.object({
         repo: z.string().trim().min(1).max(120),
         remote: z.string().trim().max(400).optional(),
@@ -575,7 +575,7 @@ export function chatTools(ctx: ChatToolContext): NeutralTool[] {
     tool({
       name: "workspace_read_file",
       description:
-        "Read a text file inside this task's sandboxed workspace. <path> is a relative path inside the workspace (no .., no absolute paths). Only available inside a task.",
+        "读本任务沙箱工作区里的一个文本文件。path 是工作区内的**相对路径**，不能有 .. 也不能是绝对路径。只在任务里可用。返回内容**最多保留 20000 字符**，更长的文件会被截断 —— 需要后半部分就分段读，不要假设读到了全文。内容里若含凭据会被脱敏。二进制文件用 read_image（图片）或直接跑命令，不要用这个。",
       parameters: z.object({ path: z.string().trim().min(1).max(300) }),
       execute: async ({ path }) => {
         const resolved = await resolveTaskSandbox(ctx, {});
@@ -596,7 +596,7 @@ export function chatTools(ctx: ChatToolContext): NeutralTool[] {
       name: "workspace_write_file",
       risk: "moderate",
       description:
-        "Create or overwrite a text file inside this task's sandboxed workspace. <path> is a relative path inside the workspace (no .., no absolute paths). Only available inside a task.",
+        "在工作区里新建或**整文件覆盖**一个文本文件。path 是工作区内的相对路径，不能有 .. 也不能是绝对路径。只在任务里可用。注意是覆盖不是追加：改现有文件的局部内容用 workspace_edit_file，不要整份重写（重写容易丢上下文）。写完返回字节数，不代表内容正确 —— 有疑问就用 workspace_read_file 回读。",
       parameters: z.object({
         path: z.string().trim().min(1).max(300),
         content: z.string().max(400_000),
@@ -616,7 +616,7 @@ export function chatTools(ctx: ChatToolContext): NeutralTool[] {
       name: "workspace_edit_file",
       risk: "moderate",
       description:
-        "Replace an exact string in a file inside this task's sandboxed workspace (must match exactly once, else nothing is written). Only available inside a task.",
+        "替换工作区文件里的一段原文：oldText 必须在文件中**恰好出现一次**，出现 0 次或多次都会拒绝并且不写入任何改动。只在任务里可用。所以 oldText 要带足上下文（前后各留一两行），只写 `return true;` 这种短片段几乎必然撞上多处。替换后返回 replaced 计数；失败时 error 里会说「找不到」还是「出现 N 次」。文件较大时先 workspace_read_file 确认原文再改。",
       parameters: z.object({
         path: z.string().trim().min(1).max(300),
         oldText: z.string().min(1).max(200_000),
