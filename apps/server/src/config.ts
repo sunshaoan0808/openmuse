@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseEnv } from "node:util";
+import { OPTIONAL_STORY_ZONE_NAMES, OPTIONAL_STORY_ZONES } from "../../../packages/domain/src/story-zones.ts";
 
 /** .env keys whose file value loses to a different value already set in the environment. */
 export function shadowedEnvKeys(
@@ -115,6 +116,28 @@ export function browserWorkerUrl(value?: string): string | undefined {
 // writes never re-fire here: they are dispatched outside the model loop through
 // reviewed, idempotency-keyed actions.
 export const MODEL_MAX_RETRIES = 2;
+
+/**
+ * 启用了哪些**可选**分区（P3 扩展路径的服务端开关）。
+ *
+ * 默认空 = 一个都不启用，行为与加 P3 之前完全一致。
+ * 填了名字才进入白名单；名字必须是 OPTIONAL_STORY_ZONES 里注册过的，
+ * 写错直接报错而不是静默忽略 —— 静默忽略会让人以为开了其实没开。
+ */
+export function optionalZones(raw = process.env.STORY_OPTIONAL_ZONES): string[] {
+  const names = (raw ?? "")
+    .split(",")
+    .map((n) => n.trim())
+    .filter(Boolean);
+  if (!names.length) return [];
+  const known = new Set(OPTIONAL_STORY_ZONE_NAMES);
+  const unknown = names.filter((n) => !known.has(n));
+  if (unknown.length)
+    throw new Error(
+      `STORY_OPTIONAL_ZONES 里有未注册的分区: ${unknown.join(", ")}（可选: ${[...known].join(", ")}）`,
+    );
+  return [...new Set(names)];
+}
 /**
  * 工具拒绝名单（`TOOL_DENY_LIST`，逗号分隔）。单独抽出来是给咽喉用的：
  * 工具每次调用都要读它，不能走 `readConfig()`（那会连带校验整个环境，坏配置里还会抛）。

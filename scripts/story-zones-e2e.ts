@@ -1,9 +1,11 @@
 /**
- * 剧本能力协商的端到端验证。
+ * 剧本能力协商 + 分区扩展的端到端验证。
  *
  * 起一个真服务 + 一个假上游，把服务端**实际发给模型**的请求体截下来，验证：
  *   1. 客户端只上报两个分区 → 请求体里只有那两个
  *   2. 客户端不报能力（旧版本） → 请求体里四分区齐全
+ *   3. 服务端开可选分区 + 客户端能渲染 → 请求体里多出那个分区
+ *   4. 服务端开可选分区 + 客户端不报能力 → 旧客户端仍然只有四个
  *
  * 为什么不用日志：日志可以被删、可以没打；请求体是实打实发出去的，
  * 这才是「服务端真的按协商结果下发了」的证据。
@@ -56,6 +58,8 @@ const child = spawn("node_modules/.bin/tsx", ["apps/server/src/index.ts"], {
     OPENAI_BASE_URL: `http://127.0.0.1:${FAKE_PORT}/v1`,
     OPENAI_API_KEY: "sk-e2e-not-a-real-key",
     MODEL: "e2e-model",
+    // 开可选分区：让 stats 进入服务端白名单（默认不设 = 一个都不开）
+    STORY_OPTIONAL_ZONES: "stats",
   },
   stdio: ["ignore", "pipe", "pipe"],
 });
@@ -159,6 +163,49 @@ try {
       if (all) console.log("  ✓ 旧客户端兼容：不报能力则下发全量");
       else fail("  ✗ 兼容性被破坏");
     }
+
+    // ── P3：服务端开了可选分区，新旧客户端分别拿到什么 ──────────────
+    const runOnce = async (tid: string, zones?: string[]) => {
+      await fetch(`${BASE}/api/threads/${tid}`, {
+        method: "PATCH",
+        headers: HEADERS,
+        body: JSON.stringify(zones ? { storyMode: true, zones } : { storyMode: true }),
+      });
+      captured.length = 0;
+      await fetch(`${BASE}/api/copilotkit/agent/default/run`, {
+        method: "POST",
+        headers: HEADERS,
+        body: JSON.stringify({
+          threadId: tid,
+          runId: `run-${tid}`,
+          messages: [{ id: "m", role: "user", content: "测试" }],
+          tools: [],
+          context: [],
+          state: {},
+        }),
+      }).catch(() => {});
+      const until = Date.now() + 20_000;
+      while (!captured.length && Date.now() < until) await new Promise((r) => setTimeout(r, 200));
+      return captured[0] ?? "";
+    };
+
+    // 新客户端：声明了 stats
+    const newBody = await runOnce("p3-e2e-0000-0000-0000-000000000004", [
+      "narrative", "status", "thoughts", "actions", "stats",
+    ]);
+    console.log(`  新客户端请求体 ${newBody.length} 字节`);
+    const newHasStats = newBody.includes("<stats>");
+    console.log(`  新客户端（声明 stats）→ <stats>: ${newHasStats ? "有" : "无"}`);
+    if (newHasStats) console.log("  ✓ 扩展路径通：服务端开了 + 客户端能渲染 → 下发");
+    else fail("  ✗ 扩展路径不通：声明了却没下发");
+
+    // 旧客户端：不报能力
+    const oldBody = await runOnce("p3-e2e-0000-0000-0000-000000000005");
+    console.log(`  旧客户端请求体 ${oldBody.length} 字节`);
+    const oldHasStats = oldBody.includes("<stats>");
+    console.log(`  旧客户端（不报能力）→ <stats>: ${oldHasStats ? "有 ← 不该有" : "无"}`);
+    if (!oldHasStats) console.log("  ✓ 旧客户端不受影响：开了可选分区也收不到");
+    else fail("  ✗ 旧客户端收到了渲染不了的分区");
   }
 } finally {
   child.kill("SIGTERM");

@@ -16,6 +16,7 @@ import {
   storyRenderPlan,
   zoneIcon,
 } from "./story-render";
+import { parseTableRows } from "../../../packages/domain/src/story-zones";
 import { colors } from "./ui";
 
 /**

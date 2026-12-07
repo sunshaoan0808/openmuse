@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useWorkspace } from "./workspace";
-import { STORY_ZONE_NAMES } from "../../../packages/domain/src/story-zones";
+import { OPTIONAL_STORY_ZONE_NAMES, STORY_ZONE_NAMES } from "../../../packages/domain/src/story-zones";
 
 /**
  * 已保存会话（我们自己的实现）。
@@ -82,7 +82,12 @@ export function useSavedThreads({ enabled }: { enabled: boolean }) {
     setStoryMode: (id: string, storyMode: boolean) =>
       mutate(
         `/api/threads/${encodeURIComponent(id)}`,
-        { storyMode, zones: [...STORY_ZONE_NAMES] },
+        {
+          storyMode,
+          // 能力 ≠ 启用：这里报的是「本客户端渲染得了什么」。服务端还有自己的
+          // 白名单（STORY_OPTIONAL_ZONES），两边都满足才会真的下发。
+          zones: [...STORY_ZONE_NAMES, ...OPTIONAL_STORY_ZONE_NAMES],
+        },
         "PATCH",
       ),
     archiveThread: (id: string) =>

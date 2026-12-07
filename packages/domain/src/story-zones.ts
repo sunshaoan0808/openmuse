@@ -20,8 +20,11 @@ export type ZoneSpec = {
   zone: string;
   /** 给人看的名字，也写进提示词 */
   label: string;
-  /** yaml：键值对（状态栏）；markdown：自由文本（正文/心声）；list：一行一个选项 */
-  kind: "yaml" | "markdown" | "list";
+  /**
+   * yaml：键值对（状态栏）；markdown：自由文本（正文/心声）；
+   * list：一行一个选项；table：两列以上的数值表（好感度、势力值这类）
+   */
+  kind: "yaml" | "markdown" | "list" | "table";
   /** 额外的写作要求，接在标签说明后面 */
   instruction?: string;
   /** false = 这一区不输出（用户关掉了） */
@@ -75,7 +78,9 @@ export function zoneInstructions(zones: ZoneSpec[] = DEFAULT_STORY_ZONES): strin
         ? "（每行一个「键: 值」）"
         : z.kind === "list"
           ? "（每行一条，行首不加符号）"
-          : "";
+          : z.kind === "table"
+              ? "（每行一条「| 名称 | 数值 |」，最多三列，不要写表头分隔线）"
+              : "";
     lines.push(`<${z.zone}>…${z.label}…</${z.zone}>${hint}${z.instruction ? ` ${z.instruction}` : ""}`);
   }
   lines.push("");
@@ -170,11 +175,64 @@ export function shouldRenderZones(parsed: ParsedStoryReply): boolean {
  * 返回空数组表示「客户端一个都不支持」—— 调用方应据此判定不该进分区模式，
  * 而不是下发一份它渲染不了的全量契约。
  */
-export function zonesForNames(names: readonly string[] | undefined | null): ZoneSpec[] {
+export function zonesForNames(
+  names: readonly string[] | undefined | null,
+  /** 服务端已启用的可选分区（来自 STORY_OPTIONAL_ZONES 白名单） */
+  optionalEnabled: readonly ZoneSpec[] = [],
+): ZoneSpec[] {
+  // 没上报能力的旧客户端：只给默认分区。绝不能把可选分区塞给它 ——
+  // 它渲染不了 table，会显示成一堆竖线。
   if (!names || !names.length) return DEFAULT_STORY_ZONES;
   const wanted = new Set(names.map((n) => n.trim()).filter(Boolean));
-  return DEFAULT_STORY_ZONES.filter((z) => wanted.has(z.zone));
+  return [...DEFAULT_STORY_ZONES, ...optionalEnabled].filter((z) => wanted.has(z.zone));
 }
 
 /** 合法的分区名（给接口校验用；新增分区时这里要同步）。 */
 export const STORY_ZONE_NAMES: readonly string[] = DEFAULT_STORY_ZONES.map((z) => z.zone);
+
+/**
+ * 可选分区：注册在这里，但**默认不启用**。
+ *
+ * 这是 P3 的扩展路径 —— 加一种新分区只需要两步：
+ *   1. 在下面加一条（声明 zone / label / kind / 写作要求）
+ *   2. 服务端把它加进 STORY_OPTIONAL_ZONES 白名单
+ *
+ * 旧客户端不会收到它：P2 的能力协商会按客户端上报的 zones 过滤掉。
+ * 这就是「加分区不再需要等所有 App 升级」的原因。
+ */
+export const OPTIONAL_STORY_ZONES: ZoneSpec[] = [
+  {
+    zone: "stats",
+    label: "数值",
+    kind: "table",
+    instruction: "只写发生变化或玩家关心的项，没有变化就省略整个分区。",
+  },
+];
+
+/** 可选分区的名字，供客户端声明能力、服务端校验白名单。 */
+export const OPTIONAL_STORY_ZONE_NAMES: readonly string[] = OPTIONAL_STORY_ZONES.map((z) => z.zone);
+
+/**
+ * 解析 table 分区的正文。
+ *
+ * 模型经常写成 Markdown 表格（带表头和 `|---|` 分隔线），也经常漏掉首尾的竖线。
+ * 这里都容掉：空行丢掉、纯 `---` 行丢掉、行首尾竖线可有可无。
+ * 解析不出来就返回空数组 —— 调用方应回落到普通文本，不要显示空表。
+ */
+export function parseTableRows(content: string): string[][] {
+  const rows: string[][] = [];
+  for (const raw of (content ?? "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    // Markdown 分隔行：|---|:--:|---|
+    if (/^\|?[\s:|-]+\|?$/.test(line) && line.includes("-")) continue;
+    const cells = line
+      .replace(/^\|/, "")
+      .replace(/\|$/, "")
+      .split("|")
+      .map((c) => c.trim());
+    if (cells.every((c) => !c)) continue;
+    rows.push(cells);
+  }
+  return rows;
+}

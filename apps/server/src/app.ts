@@ -62,7 +62,7 @@ import { backgroundFailure } from "./log.ts";
 import { markdownToHtml, wrapHtmlDocument } from "./markdown-html.ts";
 import { publishRoutes } from "./publish.ts";
 import { rateLimit } from "./rate-limit.ts";
-import { STORY_ZONE_NAMES } from "../../../packages/domain/src/story-zones.ts";
+import { OPTIONAL_STORY_ZONE_NAMES, STORY_ZONE_NAMES } from "../../../packages/domain/src/story-zones.ts";
 import { SearchService } from "./search.ts";
 import {
   conversationRecordId,
@@ -571,7 +571,7 @@ export async function createApp(
         // 剧本模式开关：按会话切换，agent 模式不受影响。
         storyMode: z.boolean().optional(),
         // 客户端渲染能力：只接受已知分区名，服务端据此只下发交集。
-        zones: z.array(z.enum(STORY_ZONE_NAMES as [string, ...string[]])).max(12).optional(),
+        zones: z.array(z.enum([...STORY_ZONE_NAMES, ...OPTIONAL_STORY_ZONE_NAMES] as [string, ...string[]])).max(12).optional(),
       })
       .parse(body ?? {});
     const thread = await ensureThread(c.get("owner"), c.req.param("id"), patch);
