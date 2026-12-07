@@ -55,6 +55,8 @@ const PAGE_TTL = 30 * 60 * 1000;
 const PAGE_LIMIT = 8_000;
 const MAX_PAGE_BYTES = 3_000_000;
 const CONCURRENCY = 3;
+/** 页面太薄时回落浏览器 worker 的上限：宁可只给片段，也不让一次搜索等 40 秒。 */
+const BROWSER_FALLBACK_MS = 8_000;
 const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
@@ -698,11 +700,15 @@ export class SearchService {
       context.threadId
     ) {
       try {
+        // 浏览器兜底要单独设上限：worker 冷启动 + 过代理导航实测 19-44 秒。
+        // 之前这里只传请求信号（没有超时），一次 search_web 能被拖到 58 秒。
         const captured = await this.browser.htmlForThread(
           context.owner,
           context.threadId,
           url,
-          context.signal,
+          context.signal
+            ? AbortSignal.any([context.signal, AbortSignal.timeout(BROWSER_FALLBACK_MS)])
+            : AbortSignal.timeout(BROWSER_FALLBACK_MS),
         );
         const { text, truncated } = extractArticleText(captured.html);
         if (text.length >= 200)
