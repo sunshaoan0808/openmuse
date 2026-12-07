@@ -449,7 +449,7 @@ ssh -p 36090 root@10.7.0.3 '/root/pool_mail.py messages <email> noreply@fish.aud
 **处理方式**：抽出统一的 run loop，引擎只保留「谁来跑、跑多久」的差异；
 完成判定统一为「显式 finish + 证据」。这一步会动引擎边界，建议 T1/T2 稳定后再做。
 
-#### T4. 任务完成要有验收条件 〔未完成·试过启发式，被测试否掉〕
+#### T4. 任务完成要有验收条件 〔2026-12-07 已完成〕
 
 **现状**：`model.ts` 里只要模型输出过文字就 `service.finish()`；今天改成「没调 finish_task /
 计划未完成 / 文字像进度」时续跑最多 5 轮（`355fce4`、`20f23dc`、`45e50ea`），但**第 5 轮之后
@@ -459,17 +459,23 @@ ssh -p 36090 root@10.7.0.3 '/root/pool_mail.py messages <email> noreply@fish.aud
 被 `tests/*` 里「模型只回文字也要保留结果」的用例挡住（865 → 864）。纯问答类任务本来就没有产物，
 启发式判不了，必须由模型显式给证据。
 
+**已落地**：`finish_task` 的 `evidence` 改为必填（1~6 条，文件路径 / HTTP 状态 / 命令输出 / 掩码 key），
+写入 `task.evidence` 并随产物落库；空证据过不了 schema。测试 `tests/finish-evidence.test.ts` 2 条。
+
 **处理方式**：`finish_task` 加必填 `evidence`（文件路径 / HTTP 200 截图 / 命令输出），
 空证据时任务落 `waiting_input` 而不是 `succeeded`。
 
-#### T5. 第一次放行后，第二次敏感调用被拒〔未定位〕
+#### T5. 第一次放行后，第二次敏感调用被拒〔2026-12-07 已定位并修复 · `c288853`〕
 
 **现状（2026-12-07 18:41 实测）**：T1 生效、第一次 `page_act` 等待 9 秒后放行；紧接着的第二次
 `page_act` 直接失败，模型转述的理由是 `blockedReason()` 的原文「该能力是敏感能力，当前没有审批入口」。
 那条路径只在 `backend` 为空或 `registerApproval()` 返回 null 时走到。库里此时确实存在一条
 `page_act | session` 授权（18:41:31 创建），且 `acquireGrant` 对非 `once` 授权**不消耗**（`approval-store.ts:149`）。
 
-**为什么先不动**：下一个可疑点是 `store.putApproval` 抛错被吞（只打日志），需要复现时看
+**根因**：等待拿到授权后只打了日志，没有跳过后面的拒批分支 —— 同一毫秒出现 granted_after_wait + refused。
+已用 `grantedAfterWait` 短路；20:11 那轮审计里 `page_act → granted → ok` 连续多次，确认修好。
+
+**附：排查记录（可略）** `store.putApproval` 抛错被吞（只打日志），需要复现时看
 `[approval] 待审批登记失败` 那行；当前没抓到。
 
 **触发条件**：任务里连续两次敏感调用。

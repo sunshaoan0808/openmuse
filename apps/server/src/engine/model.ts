@@ -318,19 +318,39 @@ export async function executeModelTask(
     ),
     tool(
       "finish_task",
-      "Finish only when the requested outcome is actually achieved",
-      z.object({ summary: z.string().min(1).max(8000) }),
-      async ({ summary }) => {
+      "Finish only when the requested outcome is actually achieved. evidence is required and must be concrete (file path, HTTP status, command output, masked key). If you cannot cite evidence, the work is not done — do not call this.",
+      z.object({
+        summary: z.string().min(1).max(8000),
+        // T4：完成必须有证据。没有这一项时，模型一句「已完成」就能把任务标成功，
+        // 实测出现过多轮假成功（key 一个没有、文件也没写）。
+        evidence: z
+          .array(z.string().trim().min(1).max(300))
+          .min(1)
+          .max(6)
+          .describe("完成的具体凭据：文件路径、HTTP 状态、命令输出摘要、掩码后的 key"),
+      }),
+      async ({ summary, evidence }) => {
+        const cited = evidence.map((line, index) => ({
+          id: `finish-${Date.now()}-${index}`,
+          kind: /^https?:/i.test(line)
+            ? ("web" as const)
+            : /[\\/]/.test(line)
+              ? ("file" as const)
+              : ("user" as const),
+          title: line.slice(0, 120),
+          excerpt: line,
+        }));
         const artifact = await service.artifact(
           owner,
           task,
           "report",
           task.title,
           summary,
-          { evidence: task.evidence },
+          { evidence: [...task.evidence, ...cited] },
           "final",
         );
         task = await ctx.checkpoint({
+          evidence: [...task.evidence, ...cited],
           artifactIds: [...new Set([...task.artifactIds, artifact.id])],
         });
         outcome = await service.finish(task, ctx, summary);
