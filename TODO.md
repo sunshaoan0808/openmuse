@@ -306,7 +306,14 @@
   ③ §4.7 小件（SKILL.md 两段式索引、阶梯 the ladder、配额先预留后结算 + 并发上限、日志只打 id 前缀 + 请求关联 id、`next_wake_at` 唤醒契约）；
   ④ §4.6 多端 seq/cursor 增量同步（**决定做多端之前不动**）。
 
-## 📖 剧本模式（P3 提案，2026-12-06 评估，**未开工**）
+## 📖 剧本模式（P1+P2 已完成，P3 未开工）
+
+> **进度（2026-12-07）**：P1（分区输出契约）+ P2（会话级开关）已落地并真跑验证 ——
+> `bb18d04` 服务端契约 · `8a92a93` 前端分区渲染 · `370a21c` 会话级开关 ·
+> `c9a617b`+`2864d5c` mastra 路径接上开关。
+> 真跑结果（cpa deepseek-v4.1-flash）：`<narrative>/<status>/<thoughts>/<actions>` 四分区齐全，
+> 状态区为「键: 值」，行动区四条可点选项。823 测试绿。
+> **下一步**：按下面「建议只做 P1+P2」的判断，跑几局真实长剧情看塌不塌，再决定要不要 P3。
 
 > 背景：拿 dianziji（电子姬，`/home/ubuntu/sanqian` 镜像）与 OpenMuse 的 persona 引擎做了逐项对比。
 > 结论：**目标若真是"玩剧本"，dianziji 明显更强，且差距不在模型质量，在剧本工程的完整度。**
@@ -430,6 +437,82 @@ export function zoneInstructions(zones: ZoneSpec[]): string {
 - [ ] 确认在**副本树**里做（`/home/ubuntu/openmuse-dsh`），不碰线上树 —— 见上方案例「派 agent 改源码直跑的线上仓库 = 定时炸弹」
 - [ ] 先写最小验证：拿现有 persona 加分区契约，跑一局对比效果，再决定是否往下推
 
+
+## 📦 上游停维：不跟改名，不再合并（2026-12-07 核实）
+
+> 结论先说：**上游已终结，我们不跟。** 本仓从此是自有主干，不再以 `origin/main` 为合并目标。
+
+### 事实（逐条可复核）
+
+上游 `CopilotKit/openmuse` 在 2026-11 做了三件事，之后停维：
+
+| 提交 | 日期 | 内容 |
+|---|---|---|
+| `7771e2d` | 11-13 | OpenMuse 整体改名 **OpenFuse**：全仓路径、包名、Expo slug/scheme、bundle id、`OPENMUSE_*` 环境变量、Render 服务与磁盘名、Docker 镜像 tag 全换 |
+| `67580f1` | 11-17 | 仓库链接指向 `CopilotKit/openfuse` |
+| `34007f1` | 11-25 | 告知读者「OpenFuse 现在在 OpenBot 里」 |
+
+上游 README 现在挂着：
+
+```
+> [!IMPORTANT]
+> OpenFuse is no longer maintained. We've merged it into OpenBot as a skin.
+![Status: no longer maintained]
+```
+
+即：**以 OpenBot 的一个 skin 形态收编，本仓不再演进。**
+
+### 规模
+
+```
+分叉点   ebf276a (2026-09-29 Render blueprint #86)
+上游领先 147 个提交（71 fix / 15 docs / 8 chore / 6 feat / 5 perf）
+剔除文档、改名、依赖升级后   121 个实质提交
+净变化   +12965 / −43523（改名+大重构的噪音，不是真实工作量）
+```
+
+### 分级结果：能摘的基本没有
+
+上游 78 个 fix/perf/harden，按 PR 号与已摘清单比对 → **已摘 9 个，剩 69 个**。
+再按「是否碰过我们改过的 328 个文件」分级：
+
+| 级 | 数量 | 实际可用 |
+|---|---|---|
+| A（零重叠） | 3 | **1** |
+| B/C（有重叠） | 66 | 手搬成本高 |
+
+三个 A 级逐一验过：
+
+- `303efbd` computer Unicode 修复 → **不适用**：本仓没有 `computer-e2b-desktop.ts`
+- `b420872` Windows 测试跳过 → **不适用**：给 Windows CI 的
+- `2c83474` 后台错误码保留 → **已经有了**：`apps/server/src/log.ts` 第 3-8 行就是它
+
+### 为什么剩下的不值得搬
+
+不是省事，是**上游修的东西我们大半没在用**：
+
+```
+gmail.ts      ← 本仓不存在（没有 Gmail 集成）
+calendar.ts   ← 本仓不存在
+monitors.ts   ← 本仓不存在
+```
+
+69 个未摘提交里，Gmail / Calendar / Monitors 这几类占绝大多数 —— 对应模块在我们这里都没有，摘过来就是死代码。
+还在用的（computer / browser / search / finance 的 CSV 部分）落在 B/C 级，那些文件我们改得比上游深（自建状态机、活动折叠、JEV、剧本分区），手搬等于重写。
+
+### 因此
+
+- **不跟改名。** 改名是纯返工，且会破坏现有的部署与 App（`OPENMUSE_ACCESS_KEY`、data dir、容器名、Expo bundle id 全要跟着动），而停维的上游不会再给下一版。
+- **不再 merge。** 只保留「按需摘单个补丁」的能力：先按 PR 号查是否已摘，再看目标文件在不在本仓。
+- **停维意味着没有后续改动了。** 以后的连接器适配、模型升级、bug 修复都得自己做，不要再指望上游。
+- 上游最终状态留档在 `origin/main` 的 `34007f1`，只作历史参照。
+
+### 已摘记录（避免重复摘）
+
+已落地的上游补丁（PR 号）：`#80 #97 #146 #169 #195 #196 #197 #202 #203`
+对应合并提交：`852c755`（15 个）· `9f2c0de`（MIME 折行 + 无时区日历）· `b8984c4`（限流 / 签名链接方法限定 / 监控 diff）
+
+---
 
 ## ⚠️ 运维耦合点（改配置前必读）
 
