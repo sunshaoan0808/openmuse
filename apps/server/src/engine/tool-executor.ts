@@ -100,6 +100,11 @@ export function declaredRisk(tool: ToolPolicy): ToolRisk {
 export interface ToolCallContext {
   owner?: string;
   threadId?: string;
+  /**
+   * 被拦下时最多等多久（毫秒）。后台任务没人守着，拦下就抛错 = 任务永久停摆；
+   * 给了这个值就登记后轮询授权，批了继续执行。聊天路径不传（保持「交给人拍板」）。
+   */
+  waitForApprovalMs?: number;
 }
 
 export interface ExecutorDeps {
@@ -497,11 +502,30 @@ export async function runToolCall(
           }`,
         );
         emit("blocked", "awaiting_approval", assessment, { reason, args });
-        throw new ToolApprovalPendingError(
-          tool.name,
-          approval.id,
-          pendingApprovalMessage(tool.name, reason),
-        );
+        const waitMs = ctx.waitForApprovalMs ?? 0;
+        if (waitMs > 0) {
+          // 无人值守：等授权落地后**原样继续执行**，而不是把决定甩回给模型
+          //（模型拿到「去告诉用户」只会 ask_user，任务就此停住 —— 实测五轮都这样）。
+          const deadline = Date.now() + waitMs;
+          let late: GrantRecord | null = null;
+          while (!late && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 3000));
+            late = await backend.acquireGrant({ owner, tool: tool.name, threadId, targets });
+          }
+          if (!late)
+            throw new ToolApprovalPendingError(
+              tool.name,
+              approval.id,
+              pendingApprovalMessage(tool.name, reason),
+            );
+          line(`outcome=granted_after_wait approval=${approval.id}`);
+        } else {
+          throw new ToolApprovalPendingError(
+            tool.name,
+            approval.id,
+            pendingApprovalMessage(tool.name, reason),
+          );
+        }
       }
     }
     // 没有审批后端（或登记失败）→ P0 语义：直接拒批，理由仍是那句「没有可用的审批入口」。
