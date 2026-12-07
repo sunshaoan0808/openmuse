@@ -345,7 +345,8 @@ export async function executeModelTask(
   );
   // 角色 + 长期记忆：记忆按温度排序并受 token 预算约束（替代原先的全量列表塞入）
   const assistant = await loadAssistantContext(service, owner, { storyMode: config.storyMode });
-  const agent = tanstackAgent({
+  const makeAgent = () =>
+    tanstackAgent({
     model: modelSpec(config.model),
     maxSteps: 16,
     tools,
@@ -362,6 +363,9 @@ export async function executeModelTask(
   const runOnce = async (content: string) => {
     text = "";
     runError = undefined;
+    // 每轮新建 agent：复用一个实例时，后续轮次拿不到工具集，
+    // 模型只写一句「我先去检查…」就结束（实测连续 5 轮全是纯文本）。
+    const agent = makeAgent();
     const messages = [...history, { id: randomUUID(), role: "user" as const, content }];
     history.push({ id: randomUUID(), role: "user", content });
     const input: RunAgentInput = {
