@@ -108,3 +108,59 @@ export function conversationRecordId(threadId: string | undefined): string {
   if (!threadId || threadId === mainThreadId) return "default";
   return threadId;
 }
+
+/**
+ * 会话级剧本模式：会话上显式设过就用它，没设过回落全局 `STORY_MODE`。
+ *
+ * 两个引擎（自带 `conversation.ts` 与 `mastra-engine.ts`）共用这一处判定，
+ * 否则「一个引擎认开关、另一个不认」这种漂移只有在跑真局时才暴露。
+ */
+export async function resolveStoryMode(
+  db: { get<T>(owner: string, kind: string, id: string): Promise<T | null> | T | null },
+  owner: string,
+  threadId: string | undefined,
+  fallback: boolean | undefined,
+): Promise<boolean> {
+  const base = fallback ?? false;
+  if (!threadId) return base;
+  try {
+    const thread = await db.get<{ storyMode?: boolean }>(owner, "threads", threadId);
+    return thread?.storyMode ?? base;
+  } catch {
+    return base;
+  }
+}
+
+/**
+ * 从运行时请求里取 threadId。
+ *
+ * 官方多路由模式把线程号放在 body（`{threadId, runId, messages}`），
+ * 少数客户端放在 query（`?threadId=`）或路径里。三处都试 —— 取不到就返回 undefined，
+ * 调用方据此退回全局开关，而不是猜一个线程号。
+ *
+ * body 只能读一次且后面运行时还要用，所以必须 clone。解析失败（不是 JSON）不算错误。
+ */
+export async function threadIdFromRequest(request: Request): Promise<string | undefined> {
+  try {
+    const fromQuery = new URL(request.url).searchParams.get("threadId");
+    if (fromQuery) return fromQuery;
+  } catch {
+    // URL 解析失败就往下走
+  }
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    try {
+      const body: unknown = await request.clone().json();
+      const id = (body as { threadId?: unknown } | null)?.threadId;
+      if (typeof id === "string" && id.trim()) return id.trim();
+    } catch {
+      // 不是 JSON（或已被消费）——不是错误，交给后面兜底
+    }
+  }
+  try {
+    const match = /\/threads?\/([^/?#]+)/.exec(request.url);
+    if (match?.[1]) return decodeURIComponent(match[1]);
+  } catch {
+    // 忽略
+  }
+  return undefined;
+}

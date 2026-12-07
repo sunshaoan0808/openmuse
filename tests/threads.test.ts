@@ -9,7 +9,9 @@ import { createStore, type Store } from "../apps/server/src/db.ts";
 import {
   mainThreadId,
   mergeThread,
+  resolveStoryMode,
   type SavedThread,
+  threadIdFromRequest,
   titleFromMessages,
 } from "../apps/server/src/threads.ts";
 
@@ -234,4 +236,68 @@ test("storyMode 必须是布尔，字符串会被拒", async () => {
   });
   // Hono 的 Zod 校验失败给 422（不是 400）：断言按框架真实行为写。
   assert.equal(bad.status, 422);
+});
+
+// ── threadId 提取：mastra 路径靠它才认得会话 ──────────────────────
+// 真实跑局暴露过一次：官方多路由模式把 threadId 放在 body 里，
+// 只解析 URL 会让会话级剧本模式在 mastra 引擎上静默失效。
+
+test("threadId 从 body 里取（官方多路由模式）", async () => {
+  const request = new Request("http://x/api/copilotkit/agent/default/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ threadId: "t-body", runId: "r", messages: [] }),
+  });
+  assert.equal(await threadIdFromRequest(request), "t-body");
+});
+
+test("threadId 从 query 里取", async () => {
+  const request = new Request("http://x/api/copilotkit/agent/default/run?threadId=t-query");
+  assert.equal(await threadIdFromRequest(request), "t-query");
+});
+
+test("threadId 从路径里取", async () => {
+  const request = new Request("http://x/api/copilotkit/threads/t-path/run");
+  assert.equal(await threadIdFromRequest(request), "t-path");
+});
+
+test("取不到 threadId 时返回 undefined，而不是编一个", async () => {
+  const request = new Request("http://x/api/copilotkit/agent/default/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ runId: "r" }),
+  });
+  assert.equal(await threadIdFromRequest(request), undefined);
+});
+
+test("body 不是 JSON 也不抛错", async () => {
+  const request = new Request("http://x/api/copilotkit/agent/default/run", {
+    method: "POST",
+    body: "not json",
+  });
+  assert.equal(await threadIdFromRequest(request), undefined);
+});
+
+test("提取 threadId 之后 body 仍可被运行时读取（必须是 clone，不是消费）", async () => {
+  const payload = { threadId: "t-clone", runId: "r", messages: [{ role: "user" }] };
+  const request = new Request("http://x/api/copilotkit/agent/default/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  assert.equal(await threadIdFromRequest(request), "t-clone");
+  assert.deepEqual(await request.json(), payload);
+});
+
+test("会话没设过 storyMode 时跟随全局，设过就压过全局", async () => {
+  const store = {
+    async get<T>(_owner: string, _kind: string, id: string): Promise<T | null> {
+      return (id === "set-on" ? { storyMode: true } : id === "set-off" ? { storyMode: false } : null) as T | null;
+    },
+  };
+  assert.equal(await resolveStoryMode(store, "o", "set-on", false), true);
+  assert.equal(await resolveStoryMode(store, "o", "set-off", true), false);
+  assert.equal(await resolveStoryMode(store, "o", "unset", true), true);
+  assert.equal(await resolveStoryMode(store, "o", "unset", false), false);
+  assert.equal(await resolveStoryMode(store, "o", undefined, true), true);
 });
