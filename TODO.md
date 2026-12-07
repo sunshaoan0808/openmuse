@@ -430,3 +430,33 @@ export function zoneInstructions(zones: ZoneSpec[]): string {
 - [ ] 确认在**副本树**里做（`/home/ubuntu/openmuse-dsh`），不碰线上树 —— 见上方案例「派 agent 改源码直跑的线上仓库 = 定时炸弹」
 - [ ] 先写最小验证：拿现有 persona 加分区契约，跑一局对比效果，再决定是否往下推
 
+
+## ⚠️ 运维耦合点（改配置前必读）
+
+### TRUST_PROXY 依赖反向代理设置 `X-Forwarded-For`
+
+- `.env` 现在是 `TRUST_PROXY=true`，**前提是 openresty 反代确实覆写了来源**。
+- 反代配置在 **1Panel openresty 容器**里：
+  `/usr/local/openresty/nginx/conf/conf.d/openmuse.claw.ssan.me.conf`
+  三个 location（`/api/health`、`/api/session`、`/`）都设了
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`，所以当前是安全的。
+- **改了这个文件、或换成别的反代却没带这个头** → 应用层限流会把所有请求算到同一个 IP
+  （全站共享 120/min），或者调用方伪造 `X-Forwarded-For` 绕过限流。
+- 验证方法：连打 130 次 `/api/health`，应看到 ~115 个 200 + ~15 个 429。
+  若全部 200，说明限流拿不到区分度。
+
+### 免费模型额度会滚动耗尽
+
+- 网关的免费池按模型单独限额，会 429、也会自己恢复（实测同一模型先 429 后 200）。
+- 换模型前先探测，不要凭印象：
+  ```bash
+  OPENAI_BASE_URL=<base> python3 scripts/probe_zen_models.py \
+    --from-container zen-free-gateway --ssh main
+  ```
+- 只打印模型名与状态码，不打印密钥；脚本不硬编码任何内网地址。
+
+### 上游已停维，不再有补给
+
+OpenMuse → OpenFuse → 并入 OpenBot 当皮肤（2026-11-25 停维）。
+`upstream/main` 仍可 fetch，但只用于参考；已摘完 18 个适用补丁（见上文 merge 提交）。
+之后所有修复都得自己做。
