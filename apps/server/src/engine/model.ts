@@ -415,7 +415,7 @@ export async function executeModelTask(
     });
     if (runError) throw new Error(runError);
     if (text) {
-      history.push({ id: randomUUID(), role: "assistant", content: text });
+      // 只记录事件、不进 history：把模型的旁白喂回去，它会继续旁白而不是动手。
       await ctx.event("step", "智能体更新", text.slice(0, 12000));
     }
   };
@@ -436,9 +436,9 @@ export async function executeModelTask(
       todo ? `还没做完：${todo.slice(0, 200)}` : "上一轮没有调用 finish_task",
     );
     await runOnce(
-      `不要重新规划、不要复述计划，直接做下一步动作（你现在应该调用工具，而不是写文字）。${
-        todo ? `剩余步骤：${todo}。` : ""
-      }只有真正拿到结果后才调用 finish_task；中途不要用 ask_user。`,
+      `继续。不要写任何解释或计划，直接调用一个工具推进任务。${
+        todo ? `还没做的：${todo}` : ""
+      }。需要看页面就先调 page_elements；只有全部做完、拿到结果后才调 finish_task。`,
     );
   }
   if (runError) throw new Error(runError);
