@@ -360,6 +360,115 @@ P2 改的是协议，一旦上线就是版本兼容问题，必须放在最后�
 - [x] P2 渲染能力协商 —— `c27a2af`
 - [x] P2 Unrenderable 兜底测试 —— 同上，`story-render.test.ts` 两例
 - [x] P3 分区扩展路径 —— `table` + `stats`，默认关闭（见 `feat(story): 分区扩展路径（P3）`）
+- [x] P4 前置修复（2026-12-07）：任务工具集补齐、假成功、续跑历史 —— `355fce4` / `20f23dc` / `45e50ea`
+- [ ] P4 T1 审批就地等待 · T2 运行时工具发现 · T3 聊天任务合流 —— 见第九节
+
+---
+
+## 九、P4 · 任务执行栈（2026-12-07 新增待办）
+
+> 起因：拿「在 fish.audio 注册账号并取 API key」做真实任务派给后台 agent，连跑 5 轮没做成。
+> 失败全部发生在**执行栈**，不是模型判断力 —— 同一个模型（`deepseek-v4.1-flash`）在
+> 交互式会话里能跑通同一条流程。下面每条都带当天的实测证据。
+
+### 9.1 结构对比（评估依据，勿重复调研）
+
+| 层 | Muse | 我们（2026-12-07） | 后果 |
+|---|---|---|---|
+| 工具在哪 | 设备侧 MCP server，37 个工具（`libmcp_server_jni.so` 的 `registerTool/listTools/callTool`） | 23 个聊天工具 + `computer_*` 沙箱；任务只挂 `SANDBOX_TOOL_NAMES` 里的 6 个 | 任务看不到邮箱池和浏览器，模型回「工具不存在」 |
+| 工具如何暴露 | 运行时按需发现，核心集常驻 | 编译期工具表 + 每线程按名字过滤 | 加一个工具要改代码 + 重启 |
+| 循环 | 聊天与任务同一条 loop | 两套引擎：mastra（聊天）/ tanstack（任务），工具集不同 | 同一条指令两条路径表现不一致 |
+| 审批 | 按能力面（8 类：device / connector / network / outgoing_media / browser_checkout / …） | 按工具 + 线程粒度；拦截后抛错并要模型「去告诉用户」 | 无人值守任务在审批处直接停摆 |
+| 上下文 | 持久 agent loop，工具结果留在会话里 | 每轮 `runOnce` 重发 messages，历史要手动带 | 连跑三轮都回到「我先从邮箱池开始」 |
+
+Muse 侧结论来自 APK 静态分析（见本文「附：证据索引」），**没有真机跑过**；
+我方每格都有今天的实测（9.2）。
+
+### 9.2 当天实测（可复查）
+
+| 轮次 | 任务 id 前缀 | 结果 | 卡在哪 |
+|---|---|---|---|
+| 1 | `c6a4f136` | `waiting_input` | 工具集里没有 pool_mail / 浏览器 |
+| 2 | `18ba4864` | `succeeded`（假成功） | Sentinel 拦 `page_act` → 模型转 ask_user；一段文字被当完成，邮箱 0 封 fish 来信 |
+| 3 | `542f1acb` | `succeeded`（假成功） | 续跑 2 轮用尽，停在验证码输入框 |
+| 4 | `fd7e4539` | 反复 resume | 每轮重新规划，回到起点 |
+| 5 | `52873215` | 进行中 | —— |
+
+人工基线（同一账号、同一浏览器 worker）：注册 90 秒内完成（Turnstile 失败一次后重试），
+`POST /v1/tts` `model: s3-pro-free` 返回 200 / 112,849 字节 / 7.05 秒。
+
+复查命令：
+
+```bash
+# 任务轨迹
+psql -h 127.0.0.1 -U openmuse -d openmuse -c "
+select data->>'status', data->>'error' from records
+where kind='tasks' and id like '52873215%'"
+# 邮箱池是否收到信
+ssh -p 36090 root@10.7.0.3 '/root/pool_mail.py messages <email> noreply@fish.audio 2'
+```
+
+### 9.3 待办
+
+#### T1. 任务遇到审批要「等」，不要抛给 ask_user 〔未开工·最高性价比〕
+
+**现状（2026-12-07 实测）**：`tool-executor.ts` 在 `approval` 分支抛
+`ToolApprovalPendingError`，消息由 `pendingApprovalMessage()` 生成，原文含
+「Do not retry the same call……请把这件事直接告诉用户」。后台任务照做 → `waiting_input`，
+人不在就永远停着。第 2、4 轮都死在这里。
+
+**为什么先不动**：这是 P1 审批分级的**有意**语义 —— 聊天里就该让人拍板，不能为了任务把它拆了。
+
+**触发条件（任一）**：后台任务因审批停摆 ≥2 次 / 出现「批了但任务还在问」的现场。
+
+**处理方式**：只在**任务路径**（`ctx.taskId` 存在）改语义 —— 拦截后轮询
+`backend.acquireGrant()`（每 5s，上限 10 分钟），拿到 grant 就原样重试同一个调用；
+超时才抛。聊天路径不动。坑：`once` 授权在 `acquireGrant` 里被消耗，轮询必须只查不取，
+或取到即用。
+
+#### T2. 工具改成运行时发现 〔未开工〕
+
+**现状**：任务可见工具由 `model.ts:20` 的 `SANDBOX_TOOL_NAMES`（6 个）白名单决定；
+今天为此手改了 3 个文件并重启（`355fce4`）。Muse 是核心集 + 按需 `listTools`。
+
+**处理方式**：常驻核心集（读文件/搜索/交付），其余挂在 `capabilities` 元工具后面按需发现；
+`SANDBOX_TOOL_NAMES` 退化为「默认核心集」。注意工具 schema 全量注入约 34.9KB（Muse 侧的实测口径），
+按需发现能省掉大部分。
+
+#### T3. 聊天与任务合流 〔未开工·最大改动〕
+
+**现状**：`mastra-engine.ts`（聊天，`maxSteps: 4`）与 `model.ts`（任务，`maxSteps: 16` + 续跑）
+是两套循环，工具集、完成判定、审批语义都不同。今天的「工具不存在」和「假成功」都只发生在任务侧。
+
+**处理方式**：抽出统一的 run loop，引擎只保留「谁来跑、跑多久」的差异；
+完成判定统一为「显式 finish + 证据」。这一步会动引擎边界，建议 T1/T2 稳定后再做。
+
+#### T4. 任务完成要有验收条件 〔部分缓解〕
+
+**现状**：`model.ts` 里只要模型输出过文字就 `service.finish()`；今天改成「没调 finish_task /
+计划未完成 / 文字像进度」时续跑最多 5 轮（`355fce4`、`20f23dc`、`45e50ea`），但**第 5 轮之后
+仍会以文字收尾**，`succeeded` 依旧可能没有产物。
+
+**处理方式**：`finish_task` 加必填 `evidence`（文件路径 / HTTP 200 截图 / 命令输出），
+空证据时任务落 `waiting_input` 而不是 `succeeded`。
+
+### 9.4 耦合点（改配置前必须知道）
+
+**pool_mail 依赖 HK VPS 的邮箱池**
+- 现在是 `ssh root@10.7.0.3:36090` + `/root/pool_mail.py` + `/opt/microsoft-email-manage/data/mail.db`（424 个账号，382 个 token 有效，2026-12-07 数）。
+- 前提：本机 `ubuntu` 用户对 `.3` 免密；远程脚本用 `refresh_token` 换 Graph token。
+- 若池子轮换凭据或 `.3` 换端口 → 工具报 `token failed` / `ssh` 超时，任务表现为「收不到码」。
+- 验证：`ssh -p 36090 root@10.7.0.3 '/root/pool_mail.py list 3'` 应返回 3 个地址。
+
+**fish.audio 的免费额度有时限**
+- `s3-pro-free` 免费到 2026-12-31；之后需付费（$15/百万 UTF-8 字节）或退 `s2.1-pro-free`。
+- 免费模型必须把 `model` 放 **HTTP 头**，放 body 返回 `402 Insufficient API credit`。
+
+### 9.5 开工前必须确认
+
+- [ ] 先做 T1 还是 T1+T2（T1 约半天，T2 约一天）
+- [ ] T3 合流是否现在动（会碰引擎边界，建议等 T1/T2 稳定）
+- [ ] 用哪条真实任务做验收（建议仍是 fish.audio 注册：有外部证据可验）
 
 ---
 
