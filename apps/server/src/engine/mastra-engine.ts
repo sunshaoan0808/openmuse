@@ -3,7 +3,7 @@ import { type BaseEvent, EventType } from "@ag-ui/core";
 import { MastraAgent } from "@ag-ui/mastra";
 import { createOpenAI } from "@ai-sdk/openai";
 import { Agent } from "@mastra/core/agent";
-import { Observable } from "rxjs";
+import { mergeMap, Observable } from "rxjs";
 import { computerTools } from "../computer-tools.ts";
 import type { Config } from "../config.ts";
 import { MODEL_MAX_RETRIES } from "../config.ts";
@@ -279,7 +279,7 @@ export function createMastraChatAgent(
         attempt(1),
         10,
         "我达到了本轮步数上限还没收尾。回复“继续”，我接着做。",
-      );
+      ).pipe(mergeMap((events) => events));
     }) as typeof target.run;
 
     // 克隆体也要带上同样的包装（否则下个请求退回裸桥）
