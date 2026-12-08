@@ -619,6 +619,10 @@ export function chatTools(ctx: ChatToolContext): NeutralTool[] {
           createdAt: new Date().toISOString(),
           // 用户刚确认的信息按「温热」记：优先注入，14 天未更新后自动降为冷存（见 memory-temperature.ts）
           temp: TEMP_WARM,
+          // 出处：哪条线程、哪一轮。记忆要能回答「这条凭什么这么记」。
+          kind: "fact",
+          threadId: ctx.threadId ?? null,
+          requestKey: ctx.requestKey,
         };
         // 走统一写入口：`id = sha256(owner+text)` 只挡得住逐字节相同的文本，
         // 同一句话的另一种写法（标点/引号差异）在这里归并成一条，不再堆积近重复。
