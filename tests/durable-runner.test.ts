@@ -58,10 +58,14 @@ test("同一轮被重复投递时只跑一次（客户端超时重发不该白�
   assert.equal(first.error, undefined);
   assert.equal(second.error, undefined);
   assert.equal(calls, 1, "重复投递不应该再跑一遍");
-  // 重复的那次不再跑模型，但会回一个 CUSTOM 标记 —— 空流会被判成 failed 并触发续跑
-  assert.equal(second.events.length, 1);
-  assert.equal((second.events[0] as { type?: string }).type, "CUSTOM");
-  assert.equal((second.events[0] as { name?: string }).name, "duplicate_turn");
+  // 重复的那次不再跑模型，但要按 AG-UI 协议回一条完整（空）流：
+  // 首事件必须是 RUN_STARTED（真机报过 "First event must be RUN_STARTED"），中间带
+  // duplicate_turn 标记（否则空流会被判 failed 并触发续跑），末尾 RUN_FINISHED 收口。
+  const types = second.events.map((event) => (event as { type?: string }).type);
+  assert.equal(types[0], "RUN_STARTED");
+  assert.equal(types.at(-1), "RUN_FINISHED");
+  const marker = second.events.find((event) => (event as { type?: string }).type === "CUSTOM");
+  assert.equal((marker as { name?: string }).name, "duplicate_turn");
 });
 
 test("同一会话的另一轮会排队等前面跑完，而不是报 Thread already running", async (t) => {

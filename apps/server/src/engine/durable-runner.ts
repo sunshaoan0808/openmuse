@@ -202,13 +202,18 @@ export class DurableAgentRunner extends AgentRunner implements LocalThreadEndpoi
             );
             // 不要回一个空流：调用方看到"零事件"会判成 failed（"上游没有返回任何内容"），
             // 进而触发自动续跑，又一次撞上重复投递 —— 实测 00:47:40 那条 turn 23ms 就"失败"了。
-            // 发一个 CUSTOM 标记，让 turnOutcome 认出这是重复投递、按成功收口。
+            // 也不能把 CUSTOM 当第一个事件：AG-UI 客户端要求首事件必须是 RUN_STARTED
+            // （真机报 "First event must be RUN_STARTED"）。所以按协议包一层：
+            // RUN_STARTED → CUSTOM(duplicate_turn) → RUN_FINISHED。
+            const runId = request.input.runId;
             return from([
+              { type: EventType.RUN_STARTED, threadId: request.threadId, runId },
               {
                 type: EventType.CUSTOM,
                 name: "duplicate_turn",
                 value: { messageId },
               },
+              { type: EventType.RUN_FINISHED, threadId: request.threadId, runId },
             ]) as unknown as typeof EMPTY;
           }
           // 同一会话已有另一轮在跑：等它结束再开始（原来的实现直接抛
