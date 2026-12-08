@@ -10,8 +10,9 @@
  * 配合 docs/工具描述评测.md 使用：在两棵树上各导一份，
  * 同名同 schema 才可比，只有 description 该有差异。
  */
-import { chatTools } from "../apps/server/src/engine/chat-tools.ts";
+
 import { z } from "zod";
+import { chatTools } from "../apps/server/src/engine/chat-tools.ts";
 
 const root = process.argv[2];
 if (!root) {
