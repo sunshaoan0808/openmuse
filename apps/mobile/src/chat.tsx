@@ -1937,11 +1937,16 @@ export function ChatScreen({
             重试保存对话
           </Button>
         )}
+        {/* 正在发的那条也留在这里（否则消息会闪一下消失），但**不再挂横幅文案**：
+            每次发消息都弹「接下来 · 发送前请保持应用在前台」，看着像出了故障。
+            只有真的有消息排在后面时才提示「排队中」。 */}
         {!!outbox.pending.length && (
           <View style={{ padding: 12, gap: 6 }}>
-            <Text style={s.small}>
-              {outbox.paused ? "消息已暂缓" : "接下来"} · 发送前请保持应用在前台
-            </Text>
+            {outbox.pending.some((message) => !message.sending) && (
+              <Text style={s.small}>
+                {outbox.paused ? "消息已暂缓，回到前台后继续发送" : "排队中"}
+              </Text>
+            )}
             {outbox.pending.map((message) => (
               <View key={message.id} style={[s.row, { gap: 8 }]}>
                 <View style={{ flex: 1, gap: 2 }}>
