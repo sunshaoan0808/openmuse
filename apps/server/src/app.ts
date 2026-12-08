@@ -48,6 +48,7 @@ import { getApprovalService, recordApprovalDecision } from "./engine/approval-st
 import { APPROVAL_MAX_LIMIT, type ApprovalRecord, isGrantScope } from "./engine/approvals.ts";
 import { advanceEmotionFromTurn } from "./engine/assistant-context.ts";
 import { DurableAgentRunner } from "./engine/durable-runner.ts";
+import { rebuildMemoryFiles } from "./engine/memory-files.ts";
 import { extractTurnTexts, sedimentTurnMemories } from "./engine/memory-sediment.ts";
 import { agentRoutes } from "./engine/routes.ts";
 import { AgentService } from "./engine/service.ts";
@@ -1050,6 +1051,8 @@ export async function createApp(
           },
         }).then(
           (outcome) => {
+            // 记忆一变就重建档案文件（幂等，失败静默）：索引/按天/专题三份视图跟上库。
+            void rebuildMemoryFiles(db, owner).catch(() => {});
             if (outcome.added.length || outcome.revised.length) {
               console.log(
                 `[memory] 自动沉淀 owner=${owner}：新增 ${outcome.added.length} 条，` +

@@ -27,3 +27,6 @@ apps/server/personas/runtime/
 *.log
 !README.md
 tmp/
+
+# 记忆档案（由库渲染，属于运行数据）
+data/memory

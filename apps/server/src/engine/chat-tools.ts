@@ -20,6 +20,7 @@ import {
 import { lookAtImage } from "../vision.ts";
 import { searchHistory } from "./history-search.ts";
 import { rememberMemory } from "./memory-dedupe.ts";
+import { readMemoryFile } from "./memory-files.ts";
 import { TEMP_WARM } from "./memory-temperature.ts";
 import type { AgentService } from "./service.ts";
 import type { NeutralTool } from "./tool-kit.ts";
@@ -634,6 +635,23 @@ export function chatTools(ctx: ChatToolContext): NeutralTool[] {
         return action === "merged"
           ? { ...memory, note: `已并入已有的同一条记忆，吸收副本 ${absorbed.length} 条` }
           : memory;
+      },
+    }),
+    tool({
+      name: "read_memory_file",
+      action: "read_private",
+      description:
+        "打开记忆档案里的一个文件。提示词里的「记忆档案」只给索引（哪天、哪类、多少条），细节在这里读：先看 MEMORY.md 挑文件，再打开 2026-12-08.md 或 topics/preferences.md。只接受 .md 路径，不许越出记忆目录。",
+      parameters: z.object({ path: z.string().min(1).max(200) }),
+      execute: async ({ path }) => {
+        try {
+          return await readMemoryFile(ctx.owner, path);
+        } catch (error) {
+          return {
+            error: error instanceof Error ? error.message : String(error),
+            hint: "先用 MEMORY.md 看有哪些文件，再用完整相对路径打开。",
+          };
+        }
       },
     }),
     tool({
