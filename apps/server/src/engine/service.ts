@@ -1218,7 +1218,9 @@ export class AgentService {
           "file" as AgentArtifact["kind"],
           file.path,
           `${file.bytes} 字节 · 任务产出`,
-          { path: file.path, content: file.content, bytes: file.bytes },
+          file.base64
+            ? { path: file.path, base64: file.base64, mime: file.mime, bytes: file.bytes }
+            : { path: file.path, content: file.content, bytes: file.bytes },
           `file:${file.path}`,
         );
         ids.push(artifact.id);
