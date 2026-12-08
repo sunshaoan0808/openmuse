@@ -232,8 +232,12 @@ export class DurableAgentRunner extends AgentRunner implements LocalThreadEndpoi
   run(request: AgentRunnerRunRequest): Observable<BaseEvent> {
     // 同步占位必须在任何 await 之前：见 claims 的注释。
     const claimedMessageId = lastUserMessageId(request.input);
-    if (claimedMessageId && !this.claim(request.threadId, claimedMessageId))
+    if (claimedMessageId && !this.claim(request.threadId, claimedMessageId)) {
+      console.log(
+        `[runner] 忽略重复的一轮 thread=${request.threadId} message=${claimedMessageId}（回复由游标补拉送达）`,
+      );
       return this.duplicateStream(request, claimedMessageId);
+    }
     return defer(() =>
       from(
         (async () => {
