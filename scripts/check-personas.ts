@@ -48,7 +48,7 @@ if (p) {
     block
       .slice(0, 420)
       .split("\n")
-      .map((l) => "  " + l)
+      .map((l) => `  ${l}`)
       .join("\n"),
   );
 }

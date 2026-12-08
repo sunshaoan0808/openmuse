@@ -52,7 +52,7 @@ const table = tools.map((tool) => ({
 
 // 去掉 JSON Schema 里的 $schema 噪音
 for (const t of table) {
-  if (t.parameters && typeof t.parameters === "object") delete (t.parameters as never)["$schema"];
+  if (t.parameters && typeof t.parameters === "object") delete (t.parameters as never).$schema;
 }
 
 console.log(JSON.stringify(table, null, 2));

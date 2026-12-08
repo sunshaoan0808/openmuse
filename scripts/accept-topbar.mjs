@@ -18,10 +18,10 @@ import { chromium } from "patchright";
 
 const URL = process.env.OM_WEB_URL || "http://localhost:8081";
 const fails = [];
-const pass = (n, d = "") => console.log(`  ✅ ${n}${d ? " — " + d : ""}`);
+const pass = (n, d = "") => console.log(`  ✅ ${n}${d ? ` — ${d}` : ""}`);
 const fail = (n, d = "") => {
   fails.push(n);
-  console.log(`  ❌ ${n}${d ? " — " + d : ""}`);
+  console.log(`  ❌ ${n}${d ? ` — ${d}` : ""}`);
 };
 
 const browser = await chromium.launch({ headless: true });
@@ -104,7 +104,7 @@ const setY = (y) =>
 
 const start = await probe();
 if (!start.bar && !start.mascot)
-  console.log("  （诊断：当前 aria-label 有 → " + JSON.stringify(start.labels) + "）");
+  console.log(`  （诊断：当前 aria-label 有 → ${JSON.stringify(start.labels)}）`);
 if (start.y === null) {
   console.log("❌ 没找到可滚动容器（应用可能没起来）");
   await browser.close();
@@ -121,7 +121,7 @@ console.log(
 );
 console.log("    的争夺，Web 无法复现 —— **硬判据是【D】布局恒定**（D 过则反馈环不成立）。");
 const series = [];
-const prevY = 0;
+const _prevY = 0;
 for (let step = 0; step < 120; step += 1) {
   const target = 2 * (step + 1);
   await setY(target);
