@@ -71,6 +71,14 @@ export class DurableAgentRunner extends AgentRunner implements LocalThreadEndpoi
    * 所以进 run() 就先按 messageId 原子地占位，跑完再放。
    */
   private readonly claims = new Map<string, Set<string>>();
+  /**
+   * 当前轮的归属信息：这一轮跑出来的消息要记在"是哪条用户消息的问"名下。
+   *
+   * 没有它的话，后台跑了很久的那一轮，答案会追加在会话最末尾——用户往上翻是问题、
+   * 往下看是别的对话，中间隔了十几条（真机现场：问西安天气，中间又聊了「下午好」、
+   * 「检查环境」，答案落在最后，看起来像"问了没答"）。
+   */
+  private readonly turnOf = new Map<string, { userMessageId: string; startedAt: number }>();
   private readonly events = new Map<string, BaseEvent[]>();
   private readonly states = new Map<string, Record<string, unknown> | null>();
   private readonly hydrating: Promise<void>;
@@ -133,15 +141,33 @@ export class DurableAgentRunner extends AgentRunner implements LocalThreadEndpoi
     return [...byId.values()];
   }
 
+  /**
+   * 给"这一轮新长出来的消息"打上 turnOf：持久化时才做，避免动内存 runner 的对象。
+   * 老消息保持原样（undefined = 按原顺序渲染）。
+   */
+  private tagFreshMessages(threadId: string, messages: Message[]): Message[] {
+    const turn = this.turnOf.get(threadId);
+    if (!turn) return messages;
+    const stored = this.messages.get(threadId) ?? [];
+    const known = new Set(stored.map((message) => message.id));
+    return messages.map((message) =>
+      known.has(message.id)
+        ? message
+        : ({
+            ...message,
+            turnOf: turn.userMessageId,
+            turnStartedAt: turn.startedAt,
+          } as unknown as Message),
+    );
+  }
+
   private async persist(threadId: string): Promise<void> {
     try {
       const live = this.inner.listThreads().find((thread) => thread.id === threadId);
       const previous = this.threads.get(threadId);
       // 重启后内存 runner 是空的，直接覆盖会把历史抹掉——按 runId/消息 id 合并。
-      const messages = this.mergeMessages(
-        this.messages.get(threadId) ?? [],
-        this.inner.getThreadMessages(threadId),
-      );
+      const stored = this.messages.get(threadId) ?? [];
+      const messages = this.tagFreshMessages(threadId, this.mergeMessages(stored, this.inner.getThreadMessages(threadId)));
       const events = this.mergeEvents(
         this.events.get(threadId) ?? [],
         this.inner.getThreadEvents(threadId),
@@ -238,6 +264,8 @@ export class DurableAgentRunner extends AgentRunner implements LocalThreadEndpoi
       );
       return this.duplicateStream(request, claimedMessageId);
     }
+    if (claimedMessageId)
+      this.turnOf.set(request.threadId, { userMessageId: claimedMessageId, startedAt: Date.now() });
     return defer(() =>
       from(
         (async () => {
