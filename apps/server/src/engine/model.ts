@@ -10,6 +10,7 @@ import { taskSecrets } from "../credentials.ts";
 import { activityFor, friendlyToolError, recordActivity, stepEventFor } from "../live-activity.ts";
 import { chatTools } from "./chat-tools.ts";
 import { toolsOnDemand } from "./tool-gateway.ts";
+import { TextAccumulator, withRunGuard, type RunEventLike } from "./run-loop.ts";
 import { loadAssistantContext } from "./assistant-context.ts";
 import { personaPromptBlock } from "./personas.ts";
 import type { AgentService } from "./service.ts";
@@ -396,49 +397,40 @@ export async function executeModelTask(
       context: [],
       forwardedProps: {},
     };
-    await new Promise<void>((resolve, reject) => {
-      const timeoutMs = taskTimeoutMs(task.kind);
-      const timeout = setTimeout(() => {
-        agent.abortRun();
-        reject(new Error(`模型运行超过 ${Math.round(timeoutMs / 60000)} 分钟已超时`));
-      }, timeoutMs);
-      const abort = () => {
-        clearTimeout(timeout);
-        agent.abortRun();
-        reject(new Error("Task interrupted"));
-      };
-      ctx.signal.addEventListener("abort", abort, { once: true });
-      agent.run(input).subscribe({
-        next: (event) => {
-          if (
-            (event.type === EventType.TEXT_MESSAGE_CHUNK ||
-              event.type === EventType.TEXT_MESSAGE_CONTENT) &&
-            "delta" in event &&
-            typeof event.delta === "string"
+    // 超时 / 中止 / 正文累计走公共循环（run-loop.ts），不再在这里各写一份。
+    const timeoutMs = taskTimeoutMs(task.kind);
+    const accumulator = new TextAccumulator();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        agent
+          .run(input)
+          .pipe(
+            withRunGuard({
+              timeoutMs,
+              signal: ctx.signal,
+              abort: () => agent.abortRun(),
+              timeoutMessage: `模型运行超过 ${Math.round(timeoutMs / 60000)} 分钟已超时`,
+            }),
           )
-            text += event.delta;
-          if (event.type === EventType.RUN_ERROR && "message" in event)
-            runError = String(event.message);
-        },
-        error: (error) => {
-          clearTimeout(timeout);
-          ctx.signal.removeEventListener("abort", abort);
-          reject(error);
-        },
-        complete: () => {
-          clearTimeout(timeout);
-          ctx.signal.removeEventListener("abort", abort);
-          resolve();
-        },
+          .subscribe({
+            next: (event: any) => {
+              accumulator.push(event as RunEventLike);
+              if (event.type === EventType.RUN_ERROR && "message" in event)
+                runError = String(event.message);
+            },
+            error: (error) => reject(error),
+            complete: () => resolve(),
+          });
       });
-    });
+    } finally {
+      text = accumulator.text;
+    }
     if (runError) throw new Error(runError);
     if (text) {
       // 只记录事件、不进 history：把模型的旁白喂回去，它会继续旁白而不是动手。
       await ctx.event("step", "智能体更新", text.slice(0, 12000));
     }
   };
-
   await runOnce(
     task.prompt + (task.state.answer ? `\nAdditional answer: ${String(task.state.answer)}` : ""),
   );
