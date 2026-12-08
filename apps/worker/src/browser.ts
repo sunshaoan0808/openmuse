@@ -148,7 +148,8 @@ export async function createBrowserManager(options: {
     const target = await validatePublicUrl(url);
     const { page } = active(id);
     try {
-      await page.goto(target.url.href, { waitUntil: "domcontentloaded", timeout: 20_000 });
+      // 20s 实测不够：weather.cma.cn 冷启动一次 26s，任务里就变成「打不开」。
+        await page.goto(target.url.href, { waitUntil: "domcontentloaded", timeout: 35_000 });
       await settle(page);
       // Chromium can follow redirects outside Playwright's initial route hook.
       // The proxy blocks those sockets, but its 403 is still an HTTP response:
