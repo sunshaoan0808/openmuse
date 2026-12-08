@@ -26,3 +26,4 @@ apps/server/personas/runtime/
 .openmuse-mastra/
 *.log
 !README.md
+tmp/
