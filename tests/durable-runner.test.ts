@@ -106,3 +106,25 @@ test("内存 runner 报 already running 时会自动重试，不把这一轮丢�
   assert.equal(result.error, undefined, "重试后应该正常完成");
   assert.equal(attempts, 2);
 });
+
+// 2026-12-08 现场：同一轮相隔 1 秒被投了两次，两遍都跑了模型，出了两份西安天气答案
+// （turn 02:58:47 / 02:58:48）。旧判重在 `await hydrating` 之后，第一次读库的那几百毫秒里
+// 第二次请求照样通过检查。占位改成进 run() 同步完成。
+test("相隔一秒的重发也只跑一次（占位早于读库）", async (t) => {
+  let calls = 0;
+  t.mock.method(InMemoryAgentRunner.prototype, "run", () => {
+    calls += 1;
+    return new Observable((subscriber) => {
+      setTimeout(() => {
+        subscriber.next({ type: "RUN_FINISHED" });
+        subscriber.complete();
+      }, 900);
+    });
+  });
+  const first = collect(runner.run(request("t-race", "m-race")));
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  const second = await collect(runner.run(request("t-race", "m-race")));
+  await first;
+  assert.equal(calls, 1, "第二次投递不应该再跑一遍模型");
+  assert.equal((second.events[0] as { type?: string }).type, "RUN_STARTED");
+});

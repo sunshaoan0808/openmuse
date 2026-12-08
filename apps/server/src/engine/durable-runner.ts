@@ -15,6 +15,7 @@ import {
   catchError,
   defer,
   EMPTY,
+  finalize,
   from,
   mergeAll,
   mergeMap,
@@ -62,6 +63,14 @@ export class DurableAgentRunner extends AgentRunner implements LocalThreadEndpoi
   private readonly messages = new Map<string, Message[]>();
   /** 每个会话当前在跑的那一轮（用于去重与排队，避免 "Thread already running"）。 */
   private readonly inFlight = new Map<string, { messageId?: string; settled: Promise<void> }>();
+  /**
+   * 同步占位表：threadId → 正在跑的用户消息 id。
+   *
+   * 不能在 `await this.hydrating` 之后才判重：首次读库要几百毫秒，客户端超时重发
+   * （实测相隔 1 秒）会在占位之前双双通过检查，同一轮跑两遍、出两份答案。
+   * 所以进 run() 就先按 messageId 原子地占位，跑完再放。
+   */
+  private readonly claims = new Map<string, Set<string>>();
   private readonly events = new Map<string, BaseEvent[]>();
   private readonly states = new Map<string, Record<string, unknown> | null>();
   private readonly hydrating: Promise<void>;
@@ -185,7 +194,46 @@ export class DurableAgentRunner extends AgentRunner implements LocalThreadEndpoi
     });
   }
 
+  /** 原子占位：true = 归我跑，false = 同一轮已在跑。 */
+  private claim(threadId: string, messageId: string): boolean {
+    const set = this.claims.get(threadId) ?? new Set<string>();
+    if (set.has(messageId)) return false;
+    set.add(messageId);
+    this.claims.set(threadId, set);
+    return true;
+  }
+
+  private releaseClaim(threadId: string, messageId: string | undefined): void {
+    if (!messageId) return;
+    const set = this.claims.get(threadId);
+    if (!set) return;
+    set.delete(messageId);
+    if (!set.size) this.claims.delete(threadId);
+  }
+
+  /**
+   * 重复投递的回应：模型不跑，但流必须合法 —— AG-UI 客户端要求首事件是 RUN_STARTED
+   * （真机报过 "First event must be RUN_STARTED"），末尾 RUN_FINISHED 收口，
+   * 中间的 CUSTOM 标记让 turnOutcome 认出去重、不判 failed。
+   */
+  private duplicateStream(
+    request: AgentRunnerRunRequest,
+    messageId: string,
+  ): Observable<BaseEvent> {
+    const runId = request.input.runId;
+    const events = [
+      { type: EventType.RUN_STARTED, threadId: request.threadId, runId },
+      { type: EventType.CUSTOM, name: "duplicate_turn", value: { messageId } },
+      { type: EventType.RUN_FINISHED, threadId: request.threadId, runId },
+    ] as unknown as BaseEvent[];
+    return from(events) as Observable<BaseEvent>;
+  }
+
   run(request: AgentRunnerRunRequest): Observable<BaseEvent> {
+    // 同步占位必须在任何 await 之前：见 claims 的注释。
+    const claimedMessageId = lastUserMessageId(request.input);
+    if (claimedMessageId && !this.claim(request.threadId, claimedMessageId))
+      return this.duplicateStream(request, claimedMessageId);
     return defer(() =>
       from(
         (async () => {
@@ -251,7 +299,10 @@ export class DurableAgentRunner extends AgentRunner implements LocalThreadEndpoi
             }),
           );
         })(),
-      ).pipe(mergeAll()),
+      ).pipe(
+        mergeAll(),
+        finalize(() => this.releaseClaim(request.threadId, claimedMessageId)),
+      ),
     );
   }
 
