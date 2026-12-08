@@ -432,10 +432,15 @@ ssh -p 36090 root@10.7.0.3 '/root/pool_mail.py messages <email> noreply@fish.aud
 坑：第一版只加了类型字段、拦截分支根本没读，审计行没有 `waiting=Ns` 就是没生效的证据。
 
 
-#### T2. 工具改成运行时发现 〔未开工〕
+#### T2. 工具改成运行时发现 〔2026-12-07 已完成〕
 
 **现状**：任务可见工具由 `model.ts:20` 的 `SANDBOX_TOOL_NAMES`（6 个）白名单决定；
 今天为此手改了 3 个文件并重启（`355fce4`）。Muse 是核心集 + 按需 `listTools`。
+
+**已落地**：`apps/server/src/engine/tool-gateway.ts` —— 核心集 8 个（workspace_* / search_web / read_pages / browse_web / page_elements）常驻，
+其余通过 `list_tools`（可按 query 过滤）+ `call_tool` 按需执行；`call_tool` 走同一个 `runToolCall`，
+审批/等待授权/审计照旧。真跑验证：任务 `1f8daf69` 自己 `list_tools ×3 → call_tool ×3 → pool_mail`，
+成功并落 2 条证据。测试 `tests/tool-gateway.test.ts` 5 条。
 
 **处理方式**：常驻核心集（读文件/搜索/交付），其余挂在 `capabilities` 元工具后面按需发现；
 `SANDBOX_TOOL_NAMES` 退化为「默认核心集」。注意工具 schema 全量注入约 34.9KB（Muse 侧的实测口径），
