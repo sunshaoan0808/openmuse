@@ -636,7 +636,7 @@ export function chatTools(ctx: ChatToolContext): NeutralTool[] {
       name: "search_history",
       action: "read_private",
       description:
-        "在过往对话的原文里按关键词搜索。涉及「之前说过的」「上次那个」「我什么时候提过」「当时怎么定的」这类问题，先调它查原话，不要凭印象回答——长期记忆是压缩过的，细节只有原文里有。查询用空格分隔多个关键词（都要出现才算命中）；中文直接写词即可。返回命中的线程、时间、角色与上下文片段。",
+        "在过往对话的原文里按关键词搜索。涉及「之前说过的」「上次那个」「我什么时候提过」「当时怎么定的」这类问题，先调它查原话，不要凭印象回答——长期记忆是压缩过的，细节只有原文里有。查询用空格分隔多个关键词（都要出现才算命中）；中文直接写词即可。返回命中的线程、角色、消息 id 与上下文片段。",
       parameters: z.object({
         query: z.string().min(1).max(200),
         limit: z.number().int().min(1).max(20).optional(),
