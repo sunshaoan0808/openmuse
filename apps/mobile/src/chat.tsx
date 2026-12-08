@@ -1622,7 +1622,11 @@ export function ChatScreen({
     ],
   );
 
-  // 空会话的开场：一句话 + 三个可点的例子（ListEmptyComponent）
+  // 空会话的开场。
+  //
+  // 原来这里是三句营销文案（28px）+ 三个写死的示例按钮：「在 Hacker News 上找点好东西」
+  // 「Summarize copilotkit.ai」「盯着某个网站」。第一个点了只是把一句没目标的指令丢进队列，
+  // 第三个其实是跳去「目标」页 —— 都在演一个不存在的功能，不如不放。
   const emptyState = (
     <View
       style={{
@@ -1631,40 +1635,17 @@ export function ChatScreen({
         justifyContent: "center",
         alignItems: "center",
         paddingVertical: 34,
-        gap: 15,
+        gap: 10,
       }}
     >
       <Text
-        style={{
-          fontSize: 28,
-          letterSpacing: -1,
-          color: colors.text,
-          textAlign: "center",
-          maxWidth: 350,
-        }}
+        style={{ fontSize: 20, letterSpacing: -0.5, color: colors.text, textAlign: "center" }}
       >
-        有人搭把手，生活多出很多空间。
+        有什么要我做的？
       </Text>
-      <Text style={[s.muted, { maxWidth: 320, textAlign: "center", lineHeight: 23 }]}>
-        说说你在想什么。我可以做计划、操作你的应用，也能用我的电脑帮忙。
+      <Text style={[s.muted, { maxWidth: 300, textAlign: "center", lineHeight: 21 }]}>
+        说一句就行：查资料、盯网页、整理文件、跑个流程。
       </Text>
-      <View style={{ width: "100%", maxWidth: 360, marginTop: 14, gap: 8 }}>
-        {[
-          {
-            text: "在 Hacker News 上找点好东西",
-            action: () => enqueue("逛逛 Hacker News 找点好东西"),
-          },
-          {
-            text: "Summarize copilotkit.ai",
-            action: () => enqueue("Summarize copilotkit.ai"),
-          },
-          { text: "盯着某个网站", action: () => navigate("goals") },
-        ].map((item) => (
-          <Button key={item.text} onPress={item.action}>
-            {item.text}
-          </Button>
-        ))}
-      </View>
     </View>
   );
 
