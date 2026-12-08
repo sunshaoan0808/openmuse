@@ -18,6 +18,7 @@ import {
   listSiteAccounts,
 } from "../site-accounts.ts";
 import { lookAtImage } from "../vision.ts";
+import { searchHistory } from "./history-search.ts";
 import { rememberMemory } from "./memory-dedupe.ts";
 import { TEMP_WARM } from "./memory-temperature.ts";
 import type { AgentService } from "./service.ts";
@@ -513,16 +514,16 @@ export function chatTools(ctx: ChatToolContext): NeutralTool[] {
         "对页面元素执行一次动作并返回动作后的页面状态与元素列表。ref 用读取元素时给出的编号。ref 会随页面变化而失效：连续操作时用 click_text（按可见文字点）比记 ref 稳。常用组合：fill 输入框 → click_text 提交按钮；wait_text 等「验证码已发送」这类提示出现；click 打开链接/按钮；select 选下拉项；scroll 看下面内容；back 回上一页。ref 失效（页面变了）就重新读一次元素。用户能看到这些操作，做完要如实说明实际发生了什么。",
       parameters: z.object({
         action: z.enum([
-            "click",
-            "click_text",
-            "wait_text",
-            "fill",
-            "select",
-            "press",
-            "scroll",
-            "hover",
-            "back",
-          ]),
+          "click",
+          "click_text",
+          "wait_text",
+          "fill",
+          "select",
+          "press",
+          "scroll",
+          "hover",
+          "back",
+        ]),
         ref: numberArg({ min: 1, max: 100_000, optional: true }).describe(
           "page_elements 返回的元素编号",
         ),
@@ -629,6 +630,26 @@ export function chatTools(ctx: ChatToolContext): NeutralTool[] {
         return action === "merged"
           ? { ...memory, note: `已并入已有的同一条记忆，吸收副本 ${absorbed.length} 条` }
           : memory;
+      },
+    }),
+    tool({
+      name: "search_history",
+      action: "read_private",
+      description:
+        "在过往对话的原文里按关键词搜索。涉及「之前说过的」「上次那个」「我什么时候提过」「当时怎么定的」这类问题，先调它查原话，不要凭印象回答——长期记忆是压缩过的，细节只有原文里有。查询用空格分隔多个关键词（都要出现才算命中）；中文直接写词即可。返回命中的线程、时间、角色与上下文片段。",
+      parameters: z.object({
+        query: z.string().min(1).max(200),
+        limit: z.number().int().min(1).max(20).optional(),
+      }),
+      execute: async ({ query, limit }) => {
+        const records = await ctx.service.db.list<{
+          id: string;
+          messages?: { id?: string; role?: string; content?: unknown; createdAt?: string }[];
+        }>(ctx.owner, "chat-messages");
+        const hits = searchHistory(records, query, limit ?? 8);
+        return hits.length
+          ? { hits }
+          : { hits: [], note: "没有找到包含这些词的原文；换更短或更具体的关键词再试一次。" };
       },
     }),
     // ---- 会改外部世界的动作：只在任务里可用，且必须在沙箱里跑 ----

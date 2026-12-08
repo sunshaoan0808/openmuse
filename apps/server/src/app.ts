@@ -1042,6 +1042,12 @@ export async function createApp(
         void sedimentTurnMemories(db, owner, turnTexts.userText, turnTexts.assistantText, {
           // 生产接线：把真实 store 交给沉淀侧的**可回滚日志**（`kind='memory-log'`）。
           logSink: db,
+          // 出处：这一轮产生的消息 id 与线程 —— 以后查「这条记忆凭什么这么记」能回到原话。
+          source: {
+            threadId: activeTurn.threadId,
+            messageIds: produced.map((message) => message.id).filter(Boolean),
+            at: now,
+          },
         }).then(
           (outcome) => {
             if (outcome.added.length || outcome.revised.length) {
