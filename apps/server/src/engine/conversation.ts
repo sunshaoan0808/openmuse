@@ -15,7 +15,7 @@ import { resolveStoryConfig } from "../threads.ts";
 import { loadAssistantContext } from "./assistant-context.ts";
 import { chatInstructions, jevInstructions } from "./chat-prompt.ts";
 import { chatToolsOnDemand } from "./chat-tool-sets.ts";
-import { chatTools, lastUserText } from "./chat-tools.ts";
+import { lastUserText } from "./chat-tools.ts";
 import { mcpTools } from "./mcp-tools.ts";
 import type { AgentService } from "./service.ts";
 import { tanstackAgent } from "./tanstack-agent.ts";
@@ -150,7 +150,7 @@ export class ConversationAgent extends AbstractAgent {
       ),
       ...forAgUi(mcpTools()),
       ...forAgUi(
-        chatTools({
+        chatToolsOnDemand({
           service: this.service,
           owner: this.owner,
           threadId: input.threadId,

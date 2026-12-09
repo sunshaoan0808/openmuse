@@ -18,6 +18,7 @@ export const CHAT_CORE_TOOLS = [
   "read_pages",
   "browse_web",
   "search_mail",
+  "read_mail_thread",
   "pool_mail",
   "search_history",
   "read_memory_file",

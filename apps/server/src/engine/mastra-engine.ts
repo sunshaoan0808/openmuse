@@ -13,7 +13,7 @@ import { presentChoicesSpec } from "../jev/tools.ts";
 import { chatInstructions, jevInstructions } from "./chat-prompt.ts";
 import { chatToolsOnDemand } from "./chat-tool-sets.ts";
 import type { ChatToolContext } from "./chat-tools.ts";
-import { chatTools, lastUserText } from "./chat-tools.ts";
+import { lastUserText } from "./chat-tools.ts";
 import { forMastra } from "./mastra-tools.ts";
 import { mcpTools } from "./mcp-tools.ts";
 import type { AgentService } from "./service.ts";
